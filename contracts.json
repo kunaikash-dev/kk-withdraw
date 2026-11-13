@@ -1,0 +1,27 @@
+{
+  "default": "klv1qqqqqqqqqqqqqpgqvrhhkpc96mpye67en23uffa3w8dxk64rhhnqmyacu7",
+  "networks": {
+    "testnet": {
+      "node": "https://node.testnet.klever.org",
+      "api": "https://api.testnet.klever.org",
+      "explorer": "https://testnet.kleverscan.org"
+    },
+    "mainnet": {
+      "node": "https://node.mainnet.klever.org",
+      "api": "https://api.mainnet.klever.org",
+      "explorer": "https://kleverscan.org"
+    }
+  },
+  "contracts": {
+    "klv1qqqqqqqqqqqqqpgqvrhhkpc96mpye67en23uffa3w8dxk64rhhnqmyacu7": {
+      "network": "testnet",
+      "contract": "klv1qqqqqqqqqqqqqpgqvrhhkpc96mpye67en23uffa3w8dxk64rhhnqmyacu7",
+      "token": { "id": "TKUNAI-125X", "label": "TKUNAI" },
+      "precision": 6,
+      "node": "https://node.testnet.klever.org",
+      "api": "https://api.testnet.klever.org",
+      "site": "https://play.test.kunaikash.com",
+      "finalBalances": null
+    }
+  }
+}

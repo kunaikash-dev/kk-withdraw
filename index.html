@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Withdraw your final balance</title>
+<link rel="stylesheet" href="style.css">
+<script src="core.js" defer></script>
+<script src="page.js" defer></script>
+</head>
+<body>
+<div class="wd-root" style="min-height: 100vh; font-family: 'IBM Plex Sans', system-ui, sans-serif; color: #dcd9ed; background: #0a0f2e;">
+
+  <!-- No casino server: this page talks only to the Klever Wallet extension and a public node. The contract, token and network come from contracts.json, or from the link. -->
+  <div class="wd-bar">
+    <span style="display: flex; align-items: center; gap: 10px; flex: none; margin-right: 6px;"><svg width="32" height="32" viewBox="0 0 100 100" aria-hidden="true" style="flex: none;"><rect x="8" y="8" width="84" height="84" rx="20" fill="#e544b9"></rect><g fill="#11083b"><circle cx="50" cy="32" r="6.4"></circle><circle cx="38" cy="50" r="6.4"></circle><circle cx="62" cy="50" r="6.4"></circle><circle cx="26" cy="68" r="6.4"></circle><circle cx="50" cy="68" r="6.4"></circle><circle cx="74" cy="68" r="6.4"></circle></g></svg><span class="display wd-name" style="font-size: 18px; color: #fff;">KunaiKash</span><span style="display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border-radius: 8px; background: #1a2563; color: #b3bdff; font-size: 13px; font-weight: 700;">Withdraw</span></span>
+    <div style="flex-grow: 1;"></div>
+    <span data-show="netChip" hidden style="display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 8px; border: 1px solid #3a4a8a; color: #b3bdff; font-size: 12px; font-weight: 700; white-space: nowrap;"><span style="width: 7px; height: 7px; border-radius: 50%; background: #fbbf24;"></span><span class="wd-netl" data-text="netChipLong"></span><span class="wd-nets" data-text="netChipShort"></span></span>
+    <button type="button" id="head-connect" data-show="showConnect" hidden style="display: flex; align-items: center; height: 44px; padding: 0 16px; border-radius: 10px; border: 0; background: #e544b9; color: #11083b; font-weight: 700; font-size: 14px; white-space: nowrap; cursor: pointer;">Connect wallet</button>
+    <span data-show="showAddr" hidden style="display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 12px; border-radius: 10px; background: #0c1336; border: 1px solid #1f2a63;"><span data-text="avatar" style="display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: #e544b9; color: #11083b; font-weight: 800; font-size: 10px;"></span><span class="num" data-text="addrShort" style="font-size: 13px; color: #fff; white-space: nowrap;"></span></span>
+  </div>
+
+  <div class="wd-wrap">
+    <!-- LEFT: the one thing a player came for, and how it works -->
+    <div style="display: flex; flex-direction: column; gap: 16px; min-width: 0;">
+
+    <!-- a contract that came from the link and is not in contracts.json -->
+    <div class="wd-p" data-show="foreign" hidden style="border-color: #fbbf24;">
+      <span class="wd-cap" style="color: #fbbf24;">Not in this page's list</span>
+      <span style="font-size: 13.5px; line-height: 1.5; color: #b9c1e6;">This contract comes from the link, not from this page's list. A claim calls a contract this page does not know, and the fee is paid from your wallet. Compare the contract address on this page with the one the casino published before you go on.</span>
+      <label class="wd-tick" for="foreign-ok"><input type="checkbox" id="foreign-ok"><span>I compared the address with the one the casino published.</span></label>
+    </div>
+
+    <div class="wd-card" aria-live="polite">
+
+      <!-- reading the contract (before the first answer of the node) -->
+      <div class="dc" data-card="loading">
+        <span class="wd-cap" style="color: #8ea2ff;">Withdraw</span>
+        <span style="display: flex; align-items: center; gap: 14px;"><span aria-hidden="true" style="flex: none; width: 34px; height: 34px; border-radius: 50%; border: 3px solid #2c3a7c; border-top-color: #8ea2ff; animation: wd-spin .9s linear infinite;"></span><span class="display wd-title" style="font-size: 24px; color: #fff; line-height: 1.15;">Reading the contract</span></span>
+        <span style="font-size: 14px; line-height: 1.55; color: #b9c1e6;">This page reads the contract from a public Klever node. It takes a moment.</span>
+      </div>
+
+      <!-- no wallet extension in this browser -->
+      <div class="dc" data-card="nowallet" hidden>
+        <span class="wd-cap" style="color: #fbbf24;">Klever Wallet not found</span>
+        <span class="display wd-title" style="font-size: 26px; color: #fff; line-height: 1.15;">Open this page in a browser with Klever Wallet</span>
+        <span style="font-size: 14.5px; line-height: 1.6; color: #b9c1e6;">Your final balance belongs to the wallet address you played with. To claim it, this page needs the Klever Wallet extension that holds that address. On a phone, open this page in the browser inside the Klever Wallet app.</span>
+        <a class="wd-main" href="https://klever.io" target="_blank" rel="noopener" style="background: #e544b9; color: #11083b;">Get Klever Wallet</a>
+        <button type="button" class="wd-sec" id="check-wallet">I installed it: check again</button>
+      </div>
+
+      <!-- not connected yet -->
+      <div class="dc" data-card="connect" hidden>
+        <span class="wd-cap" style="color: #5fd39c;">KunaiKash is closed · final balances sealed</span>
+        <span class="display wd-title" style="font-size: 30px; color: #fff; line-height: 1.12;">Withdraw your final balance</span>
+        <span style="font-size: 14.5px; line-height: 1.6; color: #b9c1e6;">The casino has closed. What you had in it on <span data-text="freezeText"></span> is your final balance, sealed on chain. It stays yours, with no deadline. You claim it yourself, straight from the contract to your wallet: this page does not need our server.</span>
+        <button type="button" class="wd-main" id="connect-main" style="background: #e544b9; color: #11083b;">Connect Klever Wallet</button>
+        <span style="font-size: 12.5px; line-height: 1.5; color: #8b97c9;">Connecting only reads your address. Nothing is sent until you press Withdraw and approve it in your wallet.</span>
+      </div>
+
+      <!-- connected, a final balance to claim -->
+      <div class="dc" data-card="balance" hidden>
+        <span class="wd-cap" style="color: #5fd39c;">Your final balance</span>
+        <span style="display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;"><span class="num wd-big" data-text="amount" style="font-size: 44px; font-weight: 700; color: #fff; line-height: 1;"></span><span data-text="token" style="font-size: 18px; font-weight: 700; color: #8b97c9;"></span></span>
+        <span style="font-size: 14px; line-height: 1.55; color: #b9c1e6;">Sealed on chain for <span class="num" data-text="addrShort" style="color: #fff;"></span> on <span data-text="sealText"></span>. It goes in full to this same address.</span>
+        <button type="button" class="wd-main" id="claim" data-claim data-text="claimLabel" style="background: #5fd39c; color: #06240f;"></button>
+        <span style="font-size: 12.5px; line-height: 1.5; color: #8b97c9;">Klever Wallet shows the transaction before you approve it. You pay a small network fee in KLV from this wallet, so keep a little KLV in it.</span>
+      </div>
+
+      <!-- waiting for the wallet and the chain -->
+      <div class="dc" data-card="pending" hidden>
+        <span class="wd-cap" style="color: #8ea2ff;">Withdrawing</span>
+        <span style="display: flex; align-items: center; gap: 14px;"><span aria-hidden="true" style="flex: none; width: 34px; height: 34px; border-radius: 50%; border: 3px solid #2c3a7c; border-top-color: #8ea2ff; animation: wd-spin .9s linear infinite;"></span><span class="display wd-title" data-text="pendingTitle" style="font-size: 24px; color: #fff; line-height: 1.15;"></span></span>
+        <span data-text="pendingLine" style="font-size: 14px; line-height: 1.55; color: #b9c1e6;"></span>
+        <span class="num" data-text="pendingAmount" style="font-size: 14px; color: #fff;"></span>
+      </div>
+
+      <!-- claimed -->
+      <div class="dc" data-card="done" hidden>
+        <span style="display: grid; place-items: center; width: 52px; height: 52px; border-radius: 16px; background: rgba(95,211,156,.15); border: 1px solid rgba(95,211,156,.5); color: #5fd39c;"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12l5 5L20 6"></path></svg></span>
+        <span class="display wd-title" data-text="doneTitle" style="font-size: 26px; color: #fff; line-height: 1.15;"></span>
+        <span style="font-size: 14px; line-height: 1.55; color: #b9c1e6;">Your final balance has been paid to <span class="num" data-text="addrShort" style="color: #fff;"></span>. Nothing more is held for this address.</span>
+        <div class="wd-p" style="gap: 8px;"><div class="wd-row"><span class="wd-k">Transaction</span><span class="num wd-v" data-text="txShort"></span></div><div class="wd-row"><span class="wd-k">Confirmed</span><span class="num wd-v" data-text="doneText"></span></div></div>
+        <a class="wd-sec" data-href="explorerHref" target="_blank" rel="noopener">View on KleverScan</a>
+      </div>
+
+      <!-- connected, nothing to claim -->
+      <div class="dc" data-card="none" hidden>
+        <span class="wd-cap">Nothing to claim</span>
+        <span class="display wd-title" style="font-size: 26px; color: #fff; line-height: 1.15;">This address has no final balance here</span>
+        <span style="font-size: 14.5px; line-height: 1.6; color: #b9c1e6;">Either it had nothing in the casino on <span data-text="freezeText"></span>, or its balance has already been withdrawn. Played with another address? Switch to it in Klever Wallet and connect again.</span>
+        <button type="button" class="wd-sec" id="reconnect">Connect another address</button>
+      </div>
+
+      <!-- the contract is not sealed yet: open, closing, frozen or in the veto window -->
+      <div class="dc" data-card="notyet" hidden>
+        <span class="wd-cap" data-text="nyCap" style="color: #fbbf24;"></span>
+        <span class="display wd-title" data-text="nyTitle" style="font-size: 26px; color: #fff; line-height: 1.15;"></span>
+        <span data-text="nyLine" style="font-size: 14.5px; line-height: 1.6; color: #b9c1e6;"></span>
+        <div data-show="nyHasClock" style="display: flex; flex-direction: column; gap: 2px;"><span class="wd-cap" data-text="nyClockLabel"></span><span class="num" data-text="nyClock" style="font-size: 26px; font-weight: 700; color: #fbbf24;"></span></div>
+        <a class="wd-main" data-show="nyHasSite" data-href="siteHref" hidden style="background: #fbbf24; color: #2a1a00;">Withdraw on the casino site</a>
+      </div>
+
+      <!-- the transaction was cancelled or refused -->
+      <div class="dc" data-card="error" hidden>
+        <span class="wd-cap" style="color: #ff6b8a;">Not withdrawn</span>
+        <span class="display wd-title" data-text="errTitle" style="font-size: 26px; color: #fff; line-height: 1.15;"></span>
+        <span style="font-size: 14.5px; line-height: 1.6; color: #b9c1e6;"><span data-text="errLine"></span> Your final balance is untouched: <span class="num" data-text="untouched" style="color: #fff;"></span>.</span>
+        <button type="button" class="wd-main" id="retry-claim" data-claim style="background: #5fd39c; color: #06240f;">Try again</button>
+      </div>
+
+      <!-- the node gave no usable answer, or the page cannot start -->
+      <div class="dc" data-card="unreadable" hidden>
+        <span class="wd-cap" data-text="badCap" style="color: #ff6b8a;"></span>
+        <span class="display wd-title" data-text="badTitle" style="font-size: 26px; color: #fff; line-height: 1.15;"></span>
+        <span data-text="badLine" style="font-size: 14.5px; line-height: 1.6; color: #b9c1e6; overflow-wrap: anywhere;"></span>
+        <button type="button" class="wd-sec" id="reread" data-show="badRetry" hidden>Try again</button>
+      </div>
+
+      <span data-show="note" data-text="note" role="status" hidden style="font-size: 12.5px; line-height: 1.5; color: #fbbf24; overflow-wrap: anywhere;"></span>
+      <noscript><span style="font-size: 14px; line-height: 1.55; color: #fbbf24;">This page needs JavaScript and the Klever Wallet extension.</span></noscript>
+    </div>
+
+    <div class="wd-how" aria-label="How it works">
+      <div class="wd-hs"><span class="wd-hn">1</span><span style="display: flex; flex-direction: column; gap: 3px;"><span style="font-size: 14px; font-weight: 700; color: #fff;">Connect</span><span style="font-size: 12.5px; line-height: 1.45; color: #9aa9d6;">Klever Wallet with the address you played with.</span></span></div>
+      <div class="wd-hs"><span class="wd-hn">2</span><span style="display: flex; flex-direction: column; gap: 3px;"><span style="font-size: 14px; font-weight: 700; color: #fff;">Withdraw</span><span style="font-size: 12.5px; line-height: 1.45; color: #9aa9d6;">Approve one call to the contract in your wallet.</span></span></div>
+      <div class="wd-hs"><span class="wd-hn">3</span><span style="display: flex; flex-direction: column; gap: 3px;"><span style="font-size: 14px; font-weight: 700; color: #fff;">Done</span><span style="font-size: 12.5px; line-height: 1.45; color: #9aa9d6;">Your full final balance lands in that wallet.</span></span></div>
+    </div>
+    </div>
+
+    <!-- RIGHT: check it yourself, and the way out without this page -->
+    <div data-show="hasEntry" hidden style="display: flex; flex-direction: column; gap: 16px;">
+      <div class="wd-p">
+        <span class="wd-cap">The contract</span>
+        <div class="wd-row"><span class="wd-k">State</span><span class="wd-v" id="state-text" data-text="stateText" style="font-weight: 700;"></span></div>
+        <div class="wd-row" style="align-items: center;"><span class="wd-k">Address</span><span style="display: flex; align-items: center; gap: 8px; min-width: 0;"><span class="num wd-v" data-text="contractShort"></span><button type="button" class="wd-copy" id="copy-contract" data-text="copyAddrText" aria-label="Copy the contract address">Copy</button></span></div>
+        <div class="wd-row"><span class="wd-k">Token</span><span class="wd-v"><span data-text="token"></span> <span class="num" style="color: #8b97c9;">(<span data-text="tokenId"></span>)</span></span></div>
+        <div class="wd-row"><span class="wd-k">Network</span><span class="wd-v" data-text="netLong"></span></div>
+      </div>
+
+      <div class="wd-p">
+        <span class="wd-cap">The sealed list</span>
+        <span data-show="listNotYet" hidden style="font-size: 13.5px; line-height: 1.5; color: #b9c1e6;">Not sealed yet. The list of final balances is published here, with its hash, once the signers seal it on chain.</span>
+        <span data-show="listNote" data-text="listNote" hidden style="font-size: 13.5px; line-height: 1.5; color: #b9c1e6; overflow-wrap: anywhere;"></span>
+        <div class="dc" data-show="listShown" hidden>
+        <div class="wd-row"><span class="wd-k">Players</span><span class="num wd-v" data-text="sealCount"></span></div>
+        <div class="wd-row"><span class="wd-k">Total</span><span class="num wd-v" data-text="sealTotalText"></span></div>
+        <div class="wd-row"><span class="wd-k">Still to claim</span><span class="num wd-v" data-text="sealOpenText"></span></div>
+        <div class="wd-row" style="align-items: center;"><span class="wd-k">Hash</span><span style="display: flex; align-items: center; gap: 8px; min-width: 0;"><span class="num wd-v" data-text="hashShort"></span><button type="button" class="wd-copy" id="copy-hash" data-text="copyHashText" aria-label="Copy the sealed hash">Copy</button></span></div>
+        <a class="wd-sec" data-show="finalBalancesHref" data-href="finalBalancesHref" hidden target="_blank" rel="noopener">Download final-balances.json</a>
+        <span style="font-size: 12.5px; line-height: 1.5; color: #8b97c9;">Find your address and amount in the file, and recompute the hash as the README explains: it must equal the hash sealed in the contract.</span>
+        </div>
+      </div>
+
+      <div class="wd-p">
+        <span class="wd-cap">Without this page</span>
+        <ol class="wd-steps">
+          <li>In Klever Wallet or on KleverScan, call the contract above.</li>
+          <li>Function <span class="num" style="color: #fff;">claimFinal</span>, no arguments, no tokens attached.</li>
+          <li>Sign it with the address you played with. Your full final balance comes back to it.</li>
+        </ol>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

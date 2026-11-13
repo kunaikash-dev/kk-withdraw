@@ -1,0 +1,778 @@
+/*
+ * The withdraw page's logic, without the DOM: the config and the link, the contract's views,
+ * the claimFinal call and its fee, and what the page shows in each state.
+ * The page loads this file as a plain script (window.KKWithdraw); the tests load it with require.
+ * Every host it talks to comes from contracts.json: this file names none.
+ */
+(function (root, factory) {
+  if (typeof module === "object" && module.exports) module.exports = factory();
+  else root.KKWithdraw = factory();
+})(typeof self !== "undefined" ? self : this, function () {
+  "use strict";
+
+  var CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+  var GENERATOR = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
+  var HRP = [3, 3, 3, 0, 11, 12, 22]; // "klv" expanded for the bech32 checksum
+
+  // The contract's states (contract/src/lib.rs, STATE_OPEN to STATE_SEALED).
+  var STATE_OPEN = 1n;
+  var STATE_CLOSING = 2n;
+  var STATE_FROZEN = 3n;
+  var STATE_SEALED = 4n;
+  // A seal is followed by a veto window of this length (VETO_WINDOW_SECONDS in the contract).
+  var VETO_WINDOW_SECONDS = 86400;
+
+  // The claimFinal fee estimate in KLV minor units, the same as the old page's. A wallet needs this
+  // plus a fifth, rounded up, to pay in KLV; short of that it pays in the token through the fee pool.
+  var CLAIM_FEE_KLV = 12368148n;
+  var FEE_MARGIN_PERCENT = 20n;
+  var CLAIM_DATA = "Y2xhaW1GaW5hbA=="; // base64 of the text claimFinal
+
+  var FEE_SHORT = "The wallet does not hold enough KLV for the fee, and not enough of the play token to pay it through the fee pool. Nothing was sent.";
+  var FOREIGN = "This contract is not in this page's list. Compare its address with the one the casino published, tick the box, and only then withdraw.";
+  var MOVED = "The wallet address changed. Check the final balance of this address, then withdraw again.";
+  var NO_WALLET = "The Klever Wallet extension is not on this page.";
+  var NO_HASH = "The wallet sent the transaction but gave no transaction hash back.";
+  var NOT_CONFIRMED = "The network has not confirmed the transaction yet. Look it up on KleverScan before you try again.";
+  var HOLDS_NONE = /does not have asset with id/;
+
+  var NETWORKS = {
+    testnet: { chip: "Klever testnet", chipShort: "Testnet", long: "KleverChain testnet" },
+    mainnet: { chip: null, chipShort: null, long: "KleverChain mainnet" }
+  };
+
+  var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+  // ---- bech32 addresses ----
+
+  function polymod(values) {
+    var checksum = 1;
+    for (var i = 0; i < values.length; i++) {
+      var top = checksum >>> 25;
+      checksum = ((checksum & 0x1ffffff) << 5) ^ values[i];
+      for (var g = 0; g < GENERATOR.length; g++) {
+        if ((top >>> g) & 1) checksum ^= GENERATOR[g];
+      }
+      checksum >>>= 0;
+    }
+    return checksum >>> 0;
+  }
+
+  function encodeAddress(bytes) {
+    if (!bytes || bytes.length !== 32) throw new Error("an address is 32 bytes");
+    var groups = [];
+    var acc = 0;
+    var bits = 0;
+    for (var i = 0; i < bytes.length; i++) {
+      acc = ((acc << 8) | bytes[i]) & 0xffff;
+      bits += 8;
+      while (bits >= 5) {
+        bits -= 5;
+        groups.push((acc >>> bits) & 31);
+      }
+    }
+    if (bits > 0) groups.push((acc << (5 - bits)) & 31);
+    var value = (polymod(HRP.concat(groups).concat([0, 0, 0, 0, 0, 0])) ^ 1) >>> 0;
+    var out = "klv1";
+    for (var g = 0; g < groups.length; g++) out += CHARSET.charAt(groups[g]);
+    for (var c = 0; c < 6; c++) out += CHARSET.charAt((value >>> (5 * (5 - c))) & 31);
+    return out;
+  }
+
+  function decodeAddress(text) {
+    var raw = String(text || "").trim().toLowerCase();
+    if (raw.slice(0, 4) !== "klv1") throw new Error("the address does not start with klv1");
+    var data = raw.slice(4);
+    if (data.length !== 58) throw new Error("the address is not 62 characters");
+    var values = [];
+    for (var i = 0; i < data.length; i++) {
+      var index = CHARSET.indexOf(data.charAt(i));
+      if (index < 0) throw new Error("the address has a character bech32 does not use");
+      values.push(index);
+    }
+    if (polymod(HRP.concat(values)) !== 1) throw new Error("the address checksum does not match");
+    var payload = values.slice(0, values.length - 6);
+    var acc = 0;
+    var bits = 0;
+    var out = [];
+    for (var p = 0; p < payload.length; p++) {
+      acc = ((acc << 5) | payload[p]) & 0xfff;
+      bits += 5;
+      while (bits >= 8) {
+        bits -= 8;
+        out.push((acc >>> bits) & 255);
+      }
+    }
+    if (bits >= 5 || ((acc << (8 - bits)) & 255) !== 0) throw new Error("the address padding is not zero");
+    if (out.length !== 32) throw new Error("the address does not decode to 32 bytes");
+    return out;
+  }
+
+  function isAddress(text) {
+    if (typeof text !== "string") return false;
+    try {
+      decodeAddress(text);
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  // ---- bytes ----
+
+  function hexOf(bytes) {
+    var out = "";
+    for (var i = 0; i < bytes.length; i++) out += (bytes[i] < 16 ? "0" : "") + bytes[i].toString(16);
+    return out;
+  }
+
+  function bytesOfBase64(text) {
+    if (!text) return [];
+    var binary = atob(text);
+    var out = [];
+    for (var i = 0; i < binary.length; i++) out.push(binary.charCodeAt(i));
+    return out;
+  }
+
+  function u64Of(bytes) {
+    var n = 0n;
+    for (var i = 0; i < bytes.length; i++) n = (n << 8n) + BigInt(bytes[i]);
+    return n;
+  }
+
+  function flagOf(bytes) {
+    return bytes.length > 0 && bytes[bytes.length - 1] !== 0;
+  }
+
+  function messageOf(error) {
+    return error && error.message ? error.message : String(error);
+  }
+
+  // ---- the config and the link ----
+
+  function isTokenId(text) {
+    return typeof text === "string" && /^(KLV|KFI|[A-Z0-9]{3,10}-[A-Z0-9]{4})$/.test(text);
+  }
+
+  function configError(text) {
+    return new Error("contracts.json: " + text);
+  }
+
+  function parseHttps(value, what) {
+    if (typeof value !== "string") throw configError(what + " is not a URL");
+    var url;
+    try {
+      url = new URL(value);
+    } catch (error) {
+      throw configError(what + " is not a URL");
+    }
+    if (url.protocol !== "https:") throw configError(what + " is not an https URL");
+    if (url.username || url.password) throw configError(what + " carries more than a host and a path");
+    return url;
+  }
+
+  // A base URL: https, a host and maybe a path, no user, query or fragment. Kept without a trailing slash.
+  function httpsBase(value, what) {
+    var url = parseHttps(value, what);
+    if (url.search || url.hash || /[?#]/.test(value)) throw configError(what + " carries more than a host and a path");
+    return url.origin + url.pathname.replace(/\/+$/, "");
+  }
+
+  function validateConfig(raw) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw configError("the file is not an object");
+    if (!raw.networks || typeof raw.networks !== "object" || Array.isArray(raw.networks)) throw configError("networks is missing");
+    var networks = {};
+    Object.keys(raw.networks).forEach(function (name) {
+      if (!Object.prototype.hasOwnProperty.call(NETWORKS, name)) throw configError("network " + name + " is not testnet or mainnet");
+      var network = raw.networks[name] || {};
+      networks[name] = {
+        node: httpsBase(network.node, "networks." + name + ".node"),
+        api: httpsBase(network.api, "networks." + name + ".api"),
+        explorer: httpsBase(network.explorer, "networks." + name + ".explorer")
+      };
+    });
+    if (!raw.contracts || typeof raw.contracts !== "object" || Array.isArray(raw.contracts)) throw configError("contracts is missing");
+    var keys = Object.keys(raw.contracts);
+    if (keys.length === 0) throw configError("contracts is empty");
+    var contracts = {};
+    keys.forEach(function (key) {
+      var where = "contracts." + key;
+      var entry = raw.contracts[key];
+      if (!entry || typeof entry !== "object") throw configError(where + " is not an object");
+      if (!isAddress(key) || key !== key.toLowerCase()) throw configError(where + ": the key is not a Klever address");
+      if (entry.contract !== key) throw configError(where + ": contract is not the same address as its key");
+      if (typeof entry.network !== "string" || !networks[entry.network]) throw configError(where + ": network " + String(entry.network) + " is not in networks");
+      var network = networks[entry.network];
+      var token = entry.token && typeof entry.token === "object" ? entry.token : {};
+      if (!isTokenId(token.id)) throw configError(where + ": token.id " + String(token.id) + " is not a token id");
+      if (typeof token.label !== "string" || !/^[A-Za-z0-9]{1,12}$/.test(token.label)) throw configError(where + ": token.label is not 1 to 12 letters or digits");
+      if (typeof entry.precision !== "number" || !Number.isInteger(entry.precision) || entry.precision < 0 || entry.precision > 18) {
+        throw configError(where + ": precision is not a whole number from 0 to 18");
+      }
+      var node = httpsBase(entry.node, where + ".node");
+      var api = httpsBase(entry.api, where + ".api");
+      if (node !== network.node) throw configError(where + ": node is not the node of network " + entry.network);
+      if (api !== network.api) throw configError(where + ": api is not the api of network " + entry.network);
+      var site = httpsBase(entry.site, where + ".site");
+      var finalBalances = null;
+      if (entry.finalBalances !== null && entry.finalBalances !== undefined) {
+        finalBalances = parseHttps(entry.finalBalances, where + ".finalBalances").href;
+      }
+      contracts[key] = {
+        network: entry.network,
+        contract: key,
+        token: { id: token.id, label: token.label },
+        precision: entry.precision,
+        node: node,
+        api: api,
+        explorer: network.explorer,
+        site: site,
+        finalBalances: finalBalances
+      };
+    });
+    if (typeof raw["default"] !== "string" || !contracts[raw["default"]]) throw configError("default does not name an entry of contracts");
+    return { "default": raw["default"], networks: networks, contracts: contracts };
+  }
+
+  function copyEntry(entry) {
+    var out = {};
+    Object.keys(entry).forEach(function (key) { out[key] = entry[key]; });
+    out.token = { id: entry.token.id, label: entry.token.label };
+    return out;
+  }
+
+  // Picks the entry from the link. Node and API never come from the link: only from the config's network.
+  function selectEntry(config, search) {
+    var params = new URLSearchParams(search || "");
+    var ignored = ["node", "api"].filter(function (name) { return params.has(name); });
+    var asked = (params.get("contract") || "").trim();
+    if (!asked) return { entry: copyEntry(config.contracts[config["default"]]), foreign: false, ignored: ignored };
+    if (!isAddress(asked)) throw new Error("The contract in the link is not a Klever address.");
+    var address = asked.toLowerCase();
+    if (config.contracts[address]) return { entry: copyEntry(config.contracts[address]), foreign: false, ignored: ignored };
+    var tokenId = (params.get("token") || "").trim();
+    var networkName = (params.get("network") || "").trim();
+    if (!tokenId || !networkName) {
+      throw new Error("This contract is not in this page's list. A link to it must also name its token and its network (token= and network=).");
+    }
+    if (!isTokenId(tokenId)) throw new Error("The token in the link is not a token id.");
+    if (!Object.prototype.hasOwnProperty.call(config.networks, networkName)) {
+      throw new Error("The network in the link is not one this page knows (" + Object.keys(config.networks).join(" or ") + ").");
+    }
+    var network = config.networks[networkName];
+    return {
+      entry: {
+        network: networkName,
+        contract: address,
+        token: { id: tokenId, label: tokenId.split("-")[0] },
+        precision: null,
+        node: network.node,
+        api: network.api,
+        explorer: network.explorer,
+        site: null,
+        finalBalances: null
+      },
+      foreign: true,
+      ignored: ignored
+    };
+  }
+
+  // ---- the fee ----
+
+  function klvNeeded(feeKlv) {
+    return (feeKlv * (100n + FEE_MARGIN_PERCENT) + 99n) / 100n;
+  }
+
+  // klever-go kdaFeesPool compute: the KLV fee times fRatioKDA, divided by fRatioKLV, integer division.
+  function playFeeUnits(feeKlv, ratioKda, ratioKlv) {
+    if (ratioKlv <= 0n || ratioKda <= 0n) throw new Error("the fee pool ratio is not a positive number");
+    return (feeKlv * ratioKda) / ratioKlv;
+  }
+
+  function claimFeeDecision(klvUnits, playUnits, pool) {
+    var needed = klvNeeded(CLAIM_FEE_KLV);
+    if (klvUnits >= needed) return { route: "klv" };
+    // The same margin covers the pool route. The pool must also hold that much KLV,
+    // or the node cannot pay the fee and the transaction fails.
+    if (pool && pool.active === true && pool.fRatioKLV > 0n && pool.fRatioKDA > 0n && pool.klvBalance >= needed) {
+      if (playUnits >= playFeeUnits(needed, pool.fRatioKDA, pool.fRatioKLV)) return { route: "pool" };
+    }
+    return { route: "none", message: FEE_SHORT };
+  }
+
+  function unitsOf(value, what) {
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 0) throw new Error(what + " answered " + String(value));
+    return BigInt(Math.floor(value));
+  }
+
+  async function walletFunds(surface, tokenId) {
+    if (typeof surface.getBalance !== "function") throw new Error("This extension has no getBalance.");
+    if (typeof surface.getAssetBalance !== "function") throw new Error("This extension has no getAssetBalance.");
+    var klv = unitsOf(await surface.getBalance(), "getBalance");
+    var play;
+    try {
+      play = unitsOf(await surface.getAssetBalance(tokenId), "getAssetBalance");
+    } catch (error) {
+      if (HOLDS_NONE.test(messageOf(error))) play = 0n;
+      else throw error;
+    }
+    return { klv: klv, play: play };
+  }
+
+  async function readPool(fetchFn, api, tokenId) {
+    var response = await fetchFn(api + "/v1.0/assets/pool/" + encodeURIComponent(tokenId));
+    if (!response.ok) throw new Error("the fee pool answered " + response.status);
+    var body = await response.json();
+    var pool = body && body.data ? body.data.pool : null;
+    if (!pool) return { active: false, fRatioKDA: 0n, fRatioKLV: 0n, klvBalance: 0n };
+    if (typeof pool.active !== "boolean") throw new Error("the fee pool did not say whether it is active");
+    function whole(name) {
+      var value = pool[name];
+      if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || Math.floor(value) !== value) {
+        throw new Error("the fee pool " + name + " is not a whole number");
+      }
+      return BigInt(value);
+    }
+    return { active: pool.active, fRatioKDA: whole("fRatioKDA"), fRatioKLV: whole("fRatioKLV"), klvBalance: whole("klvBalance") };
+  }
+
+  // ---- the claim ----
+
+  // What buildTransaction gets: claimFinal on the contract, no arguments, no tokens attached.
+  function claimCall(options) {
+    if (!isAddress(options.contract)) throw new Error("The claim needs a contract address.");
+    if (options.route !== "klv" && options.route !== "pool") throw new Error(FEE_SHORT);
+    if (options.route === "pool" && !isTokenId(options.tokenId)) throw new Error("The fee pool route needs a token id.");
+    return {
+      contracts: [{ type: 63, payload: { address: options.contract, scType: 0 } }],
+      data: [CLAIM_DATA],
+      fee: options.route === "pool" ? [{ kdaFee: options.tokenId }] : []
+    };
+  }
+
+  // Sets the extension's provider to the entry's node and API, initialises it, and returns its address.
+  async function connectWallet(host, entry) {
+    var surface = host && host.kleverWeb;
+    if (!surface) throw new Error(NO_WALLET);
+    surface.provider = { api: entry.api, node: entry.node };
+    if (host.kleverHub && typeof host.kleverHub.initialize === "function") await host.kleverHub.initialize();
+    else if (typeof surface.initialize === "function") await surface.initialize();
+    else throw new Error("This extension has no initialize.");
+    if (typeof surface.getWalletAddress !== "function") throw new Error("This extension has no getWalletAddress.");
+    var address = await surface.getWalletAddress();
+    decodeAddress(address);
+    return address;
+  }
+
+  // One claim, from the check of the address to the broadcast. The phase it returns:
+  // refused (a contract outside the list, not confirmed), moved (the wallet changed address),
+  // failed (no fee route, or the node or the wallet refused), cancelled (not signed), waiting (sent).
+  async function runClaim(o) {
+    if (o.foreign && !o.confirmed) return { phase: "refused", reason: FOREIGN };
+    var current;
+    try {
+      current = await connectWallet(o.host, o.entry);
+    } catch (error) {
+      return { phase: "failed", reason: messageOf(error) };
+    }
+    if (current !== o.address) return { phase: "moved", address: current, reason: MOVED };
+    var surface = o.host.kleverWeb;
+    var decision;
+    try {
+      var funds = await walletFunds(surface, o.entry.token.id);
+      var pool = funds.klv >= klvNeeded(CLAIM_FEE_KLV) ? null : await readPool(o.fetchFn, o.entry.api, o.entry.token.id);
+      decision = claimFeeDecision(funds.klv, funds.play, pool);
+    } catch (error) {
+      return { phase: "failed", reason: messageOf(error) };
+    }
+    if (decision.route === "none") return { phase: "failed", reason: decision.message };
+    var call = claimCall({ contract: o.entry.contract, tokenId: o.entry.token.id, route: decision.route });
+    var unsigned;
+    var signed;
+    var answer;
+    try {
+      unsigned = await surface.buildTransaction.apply(surface, [call.contracts, call.data].concat(call.fee));
+    } catch (error) {
+      return { phase: "failed", reason: messageOf(error) };
+    }
+    try {
+      signed = await surface.signTransaction(unsigned);
+    } catch (error) {
+      return { phase: "cancelled", reason: messageOf(error) };
+    }
+    try {
+      answer = await surface.broadcastTransactions([signed]);
+    } catch (error) {
+      return { phase: "failed", reason: messageOf(error) };
+    }
+    var hash = answer && answer.data && answer.data.txsHashes && answer.data.txsHashes[0];
+    if (typeof hash !== "string" || !/^[0-9a-fA-F]{64}$/.test(hash)) return { phase: "failed", reason: NO_HASH };
+    return { phase: "waiting", hash: hash.toLowerCase() };
+  }
+
+  // ---- reads from the node and the API ----
+
+  async function vmQuery(fetchFn, node, contract, func, args) {
+    var response = await fetchFn(node + "/vm/query", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ScAddress: contract, FuncName: func, Args: args || [] })
+    });
+    var body = null;
+    try {
+      body = await response.json();
+    } catch (error) {
+      body = null;
+    }
+    var data = body && body.data && body.data.data ? body.data.data : (body && body.data ? body.data : body);
+    if (!data || data.returnCode !== "Ok") {
+      var reason = (data && (data.returnMessage || data.returnCode)) || (body && body.error) || ("the node answered " + response.status);
+      throw new Error(func + ": " + reason);
+    }
+    if (!Array.isArray(data.returnData)) throw new Error(func + ": the node returned no returnData");
+    return data.returnData.map(bytesOfBase64);
+  }
+
+  async function readStatus(fetchFn, entry) {
+    var rows = await vmQuery(fetchFn, entry.node, entry.contract, "status", []);
+    if (rows.length < 5) throw new Error("status: the node returned " + rows.length + " values, not 5");
+    var values = rows.map(u64Of);
+    return { state: values[0], freezeAt: values[1], vetoEnds: values[2], paused: values[3] === 1n, protocol: values[4] };
+  }
+
+  async function readFinal(fetchFn, entry, address) {
+    var rows = await vmQuery(fetchFn, entry.node, entry.contract, "finalOf", [hexOf(decodeAddress(address))]);
+    return { known: flagOf(rows[0] || []), amount: u64Of(rows[1] || []), claimed: flagOf(rows[2] || []) };
+  }
+
+  // The sealed list: its count and total (fixed by the seal), what is still owed, and the sealed hash.
+  async function readSealedList(fetchFn, entry) {
+    var names = ["pendingCount", "pendingTotal", "stillOwed", "sealedHash"];
+    var rows = await Promise.all(names.map(function (name) { return vmQuery(fetchFn, entry.node, entry.contract, name, []); }));
+    var hash = hexOf(rows[3][0] || []);
+    if (hash.length !== 64) throw new Error("sealedHash: the node returned " + hash.length / 2 + " bytes, not 32");
+    return { count: u64Of(rows[0][0] || []), total: u64Of(rows[1][0] || []), still: u64Of(rows[2][0] || []), hash: hash };
+  }
+
+  async function readTransaction(fetchFn, entry, hash) {
+    var response = await fetchFn(entry.api + "/v1.0/transaction/" + hash + "?withResults=true");
+    if (!response.ok) return { status: "pending" };
+    var body = null;
+    try {
+      body = await response.json();
+    } catch (error) {
+      return { status: "pending" };
+    }
+    var data = body && body.data ? body.data : null;
+    var record = data && data.transaction ? data.transaction : data;
+    if (!record || typeof record !== "object") return { status: "pending" };
+    if (record.status === "success") {
+      var seconds = record.timestamp;
+      var at = typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : null;
+      return { status: "success", at: at };
+    }
+    if (record.status === "fail" || record.status === "failed") {
+      var code = typeof record.resultCode === "string" && record.resultCode ? " (" + record.resultCode + ")" : "";
+      return { status: "failed", reason: "The network refused the transaction" + code + "." };
+    }
+    return { status: "pending" };
+  }
+
+  async function readPrecision(fetchFn, entry) {
+    var response = await fetchFn(entry.api + "/v1.0/assets/" + encodeURIComponent(entry.token.id));
+    if (!response.ok) throw new Error("the token " + entry.token.id + ": the API answered " + response.status);
+    var body = await response.json();
+    var asset = body && body.data ? body.data.asset : null;
+    var precision = asset ? asset.precision : undefined;
+    if (typeof precision !== "number" || !Number.isInteger(precision) || precision < 0 || precision > 18) {
+      throw new Error("the token " + entry.token.id + ": the API gave no precision");
+    }
+    return precision;
+  }
+
+  // ---- writing numbers and dates ----
+
+  function formatUnits(units, precision) {
+    var value = BigInt(units);
+    if (value < 0n) throw new Error("an amount cannot be negative");
+    if (!Number.isInteger(precision) || precision < 0) throw new Error("the precision is not a whole number");
+    var digits = value.toString();
+    var whole = digits;
+    var fraction = "";
+    if (precision > 0) {
+      while (digits.length < precision + 1) digits = "0" + digits;
+      whole = digits.slice(0, digits.length - precision);
+      fraction = digits.slice(digits.length - precision);
+    }
+    whole = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+    return precision > 0 ? whole + "." + fraction : whole;
+  }
+
+  function pad2(n) {
+    return (n < 10 ? "0" : "") + n;
+  }
+
+  function formatUtc(ms) {
+    var d = new Date(ms);
+    return d.getUTCDate() + " " + MONTHS[d.getUTCMonth()] + " " + d.getUTCFullYear() + ", " + pad2(d.getUTCHours()) + ":" + pad2(d.getUTCMinutes()) + " UTC";
+  }
+
+  function formatLeft(ms) {
+    if (!(ms > 0)) ms = 0;
+    var day = 86400000;
+    var hour = 3600000;
+    var days = Math.floor(ms / day);
+    var rest = ms - days * day;
+    var hours = Math.floor(rest / hour);
+    var minutes = Math.floor((rest % hour) / 60000);
+    var secs = Math.floor((rest % 60000) / 1000);
+    return (days ? days + " d " : "") + pad2(hours) + ":" + pad2(minutes) + ":" + pad2(secs);
+  }
+
+  function shortPlayer(address) {
+    return address.slice(0, 7) + "…" + address.slice(-4);
+  }
+
+  function shortContract(address) {
+    return address.slice(0, 8) + "…" + address.slice(-4);
+  }
+
+  function shortHash(hex) {
+    return hex.slice(0, 6) + "…" + hex.slice(-6);
+  }
+
+  // ---- what the page shows ----
+
+  function phaseOf(status) {
+    if (!status || status.error || typeof status.state !== "bigint") return "unknown";
+    if (status.state === STATE_SEALED) return "sealed";
+    if (status.state === STATE_FROZEN) return status.vetoEnds > 0n ? "veto" : "frozen";
+    if (status.state === STATE_CLOSING) return "closing";
+    if (status.state === STATE_OPEN) return "open";
+    return "unknown";
+  }
+
+  // The state of the page, one of: loading, unreadable, open, closing, frozen, veto,
+  // nowallet, connect, balance, pending, done, none, error (cancelled) and failed.
+  function chooseState(s) {
+    if (!s.status) return "loading";
+    var phase = phaseOf(s.status);
+    if (phase === "unknown") return "unreadable";
+    var wallet = s.wallet || { present: null, asked: false, address: null };
+    if (wallet.asked && wallet.present === false) return "nowallet";
+    if (phase !== "sealed") return phase;
+    var claim = s.claim;
+    if (claim && (claim.phase === "approve" || claim.phase === "waiting")) return "pending";
+    if (claim && claim.phase === "done") return "done";
+    if (wallet.present === false) return "nowallet";
+    if (!wallet.address) return "connect";
+    if (!s.final) return "loading";
+    if (s.final.error) return "unreadable";
+    var owed = s.final.known && !s.final.claimed && s.final.amount > 0n;
+    if (!owed) return "none";
+    if (claim && claim.phase === "cancelled") return "error";
+    if (claim && claim.phase === "failed") return "failed";
+    return "balance";
+  }
+
+  var CARD_OF = {
+    loading: "loading", unreadable: "unreadable",
+    open: "notyet", closing: "notyet", frozen: "notyet", veto: "notyet",
+    nowallet: "nowallet", connect: "connect", balance: "balance", pending: "pending",
+    done: "done", none: "none", error: "error", failed: "error"
+  };
+
+  var STATE_TEXT = {
+    sealed: ["Sealed · claims open", "#5fd39c"],
+    veto: ["Sealed, 24-hour check", "#8ea2ff"],
+    frozen: ["Frozen", "#8ea2ff"],
+    closing: ["Closing", "#fbbf24"],
+    open: ["Open", "#fbbf24"]
+  };
+
+  function notYet(phase, status, now, freezeText, entry) {
+    var site = entry.site ? entry.site + "/withdraw" : null;
+    if (phase === "open") {
+      return {
+        nyCap: "KunaiKash is open", nyTitle: "Withdraw on the casino site",
+        nyLine: "The casino is open, so its site pays out as usual. This page is for after a close: once the final balances are sealed on chain, you claim yours here.",
+        nyHasClock: false, nyClockLabel: "", nyClock: "", nyHasSite: !!site, siteHref: site
+      };
+    }
+    if (phase === "closing") {
+      return {
+        nyCap: "KunaiKash is closing", nyTitle: "Withdraw on the casino site until " + freezeText,
+        nyLine: "Until then the casino site pays out as usual, and that is the quickest way. Whatever is left in the casino at that moment becomes your final balance; after it is sealed on chain you claim it here.",
+        nyHasClock: true, nyClockLabel: "Site withdrawals stop in", nyClock: formatLeft(Number(status.freezeAt) * 1000 - now),
+        nyHasSite: !!site, siteHref: site
+      };
+    }
+    if (phase === "frozen") {
+      return {
+        nyCap: "KunaiKash is closed", nyTitle: "Final balances are being sealed",
+        nyLine: "Withdrawals through the site stopped on " + freezeText + ". Your balance at that moment is written on chain and sealed. Come back here once the seal has passed its 24-hour check.",
+        nyHasClock: true, nyClockLabel: "Stopped", nyClock: freezeText, nyHasSite: false, siteHref: null
+      };
+    }
+    if (phase === "veto") {
+      var ends = Number(status.vetoEnds) * 1000;
+      return {
+        nyCap: "Final balances sealed", nyTitle: "Claims open on " + formatUtc(ends),
+        nyLine: "The final balances are sealed on chain. A 24-hour check comes first, in which the casino’s signers can only stop the seal to correct it, never move money. Then you withdraw here.",
+        nyHasClock: true, nyClockLabel: "Claims open in", nyClock: formatLeft(ends - now), nyHasSite: false, siteHref: null
+      };
+    }
+    return { nyHasClock: false, nyHasSite: false, siteHref: null };
+  }
+
+  function viewModel(s) {
+    if (s.fatal || !s.entry) {
+      return {
+        state: "fatal", card: "unreadable", hasEntry: false, netChip: false, showConnect: false, showAddr: false,
+        badCap: "Cannot start", badTitle: "This page cannot open the contract", badLine: s.fatal || "No contract was chosen.", badRetry: false,
+        note: ""
+      };
+    }
+    var entry = s.entry;
+    var network = NETWORKS[entry.network];
+    var state = chooseState(s);
+    var phase = phaseOf(s.status);
+    var status = phase === "unknown" ? null : s.status;
+    var precision = entry.precision;
+    var label = entry.token.label;
+    var address = s.wallet && s.wallet.address ? s.wallet.address : null;
+    var claim = s.claim || null;
+    var copied = s.copied || {};
+    var vm = {
+      state: state,
+      card: CARD_OF[state],
+      hasEntry: true,
+      netChip: !!network.chip,
+      netChipLong: network.chip || "",
+      netChipShort: network.chipShort || "",
+      netLong: network.long,
+      contract: entry.contract,
+      contractShort: shortContract(entry.contract),
+      token: label,
+      tokenId: entry.token.id,
+      showAddr: !!address && state !== "nowallet",
+      addrShort: address ? shortPlayer(address) : "",
+      avatar: address ? address.slice(-2) : "",
+      foreign: !!s.foreign,
+      confirmed: !!s.confirmed,
+      note: s.note || "",
+      copyAddrText: copied.contract ? "Copied" : "Copy",
+      copyHashText: copied.hash ? "Copied" : "Copy"
+    };
+    vm.showConnect = !vm.showAddr && state !== "nowallet";
+
+    var stateText = STATE_TEXT[phase];
+    if (stateText) {
+      vm.stateText = stateText[0];
+      vm.stateColor = stateText[1];
+    } else if (!s.status) {
+      vm.stateText = "Reading";
+      vm.stateColor = "#8b97c9";
+    } else {
+      vm.stateText = "Not readable";
+      vm.stateColor = "#ff6b8a";
+    }
+
+    var freezeText = status && status.freezeAt > 0n ? formatUtc(Number(status.freezeAt) * 1000) : "";
+    vm.freezeText = freezeText;
+    vm.sealText = status && status.vetoEnds > 0n ? formatUtc((Number(status.vetoEnds) - VETO_WINDOW_SECONDS) * 1000) : "";
+
+    var amount = claim && typeof claim.amount === "bigint" ? claim.amount : (s.final && !s.final.error ? s.final.amount : null);
+    var amountText = amount !== null && precision !== null ? formatUnits(amount, precision) : "";
+    vm.amount = amountText;
+    vm.claimLabel = "Withdraw " + amountText + " " + label;
+    vm.claimDisabled = !!s.foreign && !s.confirmed;
+
+    var waiting = !!claim && claim.phase === "waiting";
+    vm.pendingTitle = waiting ? "Waiting for the network" : "Approve it in Klever Wallet";
+    vm.pendingLine = waiting ? "Sent. It usually takes a few seconds; keep this page open." : "Your wallet shows a call to claimFinal on the contract. Check it and approve.";
+    vm.pendingAmount = amountText + " " + label + " → " + vm.addrShort;
+
+    vm.doneTitle = amountText + " " + label + " is in your wallet";
+    vm.txShort = claim && claim.hash ? shortHash(claim.hash) : "";
+    vm.doneText = claim && claim.at ? formatUtc(claim.at) : "";
+    vm.explorerHref = claim && claim.hash ? entry.explorer + "/transaction/" + claim.hash : null;
+
+    var ny = notYet(phase, status, s.now, freezeText, entry);
+    Object.keys(ny).forEach(function (key) { vm[key] = ny[key]; });
+
+    var failed = state === "failed";
+    vm.errTitle = failed ? "The network did not take it" : "You did not approve it";
+    vm.errLine = failed
+      ? "The transaction did not go through, for example because the wallet had too little KLV for the fee. Add a little KLV and try again."
+      : "The withdrawal was cancelled in Klever Wallet. Nothing was sent.";
+    vm.untouched = amountText + " " + label;
+
+    var reason = "";
+    if (s.status && s.status.error) reason = s.status.error;
+    else if (s.status && phase === "unknown") reason = "The contract reports state " + String(s.status.state) + ", which this page does not know.";
+    else if (s.final && s.final.error) reason = s.final.error;
+    vm.badCap = "Not readable";
+    vm.badTitle = "This page cannot read the contract";
+    vm.badLine = reason ? "The public node gave no usable answer: " + reason : "";
+    vm.badRetry = true;
+
+    var listPhase = phase === "veto" || phase === "sealed";
+    vm.listNotYet = phase === "open" || phase === "closing" || phase === "frozen";
+    vm.listShown = !!(listPhase && s.sealed && !s.sealed.error && precision !== null);
+    vm.listNote = "";
+    if (listPhase && s.sealed && s.sealed.error) vm.listNote = "The sealed list could not be read: " + s.sealed.error;
+    else if (listPhase && !s.sealed) vm.listNote = "Reading the sealed list.";
+    if (vm.listShown) {
+      vm.sealCount = formatUnits(s.sealed.count, 0);
+      vm.sealTotalText = formatUnits(s.sealed.total, precision) + " " + label;
+      vm.sealOpenText = formatUnits(s.sealed.still, precision) + " " + label;
+      vm.hash = s.sealed.hash;
+      vm.hashShort = shortHash(s.sealed.hash);
+    }
+    vm.finalBalancesHref = entry.finalBalances || null;
+    return vm;
+  }
+
+  return {
+    CLAIM_FEE_KLV: CLAIM_FEE_KLV,
+    FEE_MARGIN_PERCENT: FEE_MARGIN_PERCENT,
+    CLAIM_DATA: CLAIM_DATA,
+    VETO_WINDOW_SECONDS: VETO_WINDOW_SECONDS,
+    FEE_SHORT: FEE_SHORT,
+    FOREIGN: FOREIGN,
+    MOVED: MOVED,
+    NO_WALLET: NO_WALLET,
+    NOT_CONFIRMED: NOT_CONFIRMED,
+    encodeAddress: encodeAddress,
+    decodeAddress: decodeAddress,
+    isAddress: isAddress,
+    hexOf: hexOf,
+    isTokenId: isTokenId,
+    validateConfig: validateConfig,
+    selectEntry: selectEntry,
+    klvNeeded: klvNeeded,
+    playFeeUnits: playFeeUnits,
+    claimFeeDecision: claimFeeDecision,
+    walletFunds: walletFunds,
+    readPool: readPool,
+    claimCall: claimCall,
+    connectWallet: connectWallet,
+    runClaim: runClaim,
+    vmQuery: vmQuery,
+    readStatus: readStatus,
+    readFinal: readFinal,
+    readSealedList: readSealedList,
+    readTransaction: readTransaction,
+    readPrecision: readPrecision,
+    formatUnits: formatUnits,
+    formatUtc: formatUtc,
+    formatLeft: formatLeft,
+    shortPlayer: shortPlayer,
+    shortContract: shortContract,
+    shortHash: shortHash,
+    phaseOf: phaseOf,
+    chooseState: chooseState,
+    viewModel: viewModel
+  };
+});

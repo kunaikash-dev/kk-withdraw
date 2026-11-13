@@ -1,0 +1,257 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const f = require("./fakes.js");
+const { core } = f;
+
+const FREEZE = Date.UTC(2026, 10, 23, 16, 0);
+const SEAL = Date.UTC(2026, 10, 24, 18, 30);
+const VETO_END = SEAL + 86400000;
+const seconds = (ms) => BigInt(ms / 1000);
+const status = (state, vetoEnds) => ({ state, freezeAt: seconds(FREEZE), vetoEnds, paused: false, protocol: 6n });
+const SEALED = status(4n, seconds(VETO_END));
+const OPEN = { state: 1n, freezeAt: 0n, vetoEnds: 0n, paused: false, protocol: 6n };
+const CLOSING = status(2n, 0n);
+const FROZEN = status(3n, 0n);
+const VETO = status(3n, seconds(VETO_END));
+const OWED = { known: true, amount: 120000000n, claimed: false };
+const LIST = { count: 214n, total: 18402551200n, still: 10002551200n, hash: f.SEAL_HASH };
+
+function base(over) {
+  const config = core.validateConfig(f.goodRaw());
+  return Object.assign(
+    {
+      entry: config.contracts[f.CONTRACT],
+      foreign: false,
+      confirmed: false,
+      status: SEALED,
+      sealed: LIST,
+      wallet: { present: true, asked: false, address: null },
+      final: null,
+      claim: null,
+      note: "",
+      copied: { contract: false, hash: false },
+      now: Date.UTC(2026, 10, 27, 9, 0),
+    },
+    over
+  );
+}
+const player = () => f.address(7);
+const connected = (final, claim) => base({ wallet: { present: true, asked: true, address: player() }, final, claim: claim || null });
+const state = (input) => core.chooseState(input);
+
+test("before the status is read: loading", () => {
+  assert.equal(state(base({ status: null })), "loading");
+});
+
+test("a status that could not be read, or a state the page does not know: unreadable", () => {
+  assert.equal(state(base({ status: { error: "status: the node answered 502" } })), "unreadable");
+  assert.equal(state(base({ status: status(5n, 0n) })), "unreadable");
+});
+
+test("#closing, #frozen and #veto come from the contract's state and veto end, whatever the wallet", () => {
+  const wallets = [
+    { present: true, asked: false, address: null },
+    { present: false, asked: false, address: null },
+    { present: true, asked: true, address: player() },
+  ];
+  for (const wallet of wallets) {
+    assert.equal(state(base({ wallet, status: CLOSING })), "closing");
+    assert.equal(state(base({ wallet, status: FROZEN })), "frozen");
+    assert.equal(state(base({ wallet, status: VETO })), "veto");
+    assert.equal(state(base({ wallet, status: OPEN })), "open");
+  }
+});
+
+test("#nowallet: sealed and no Klever Wallet, or a connect asked for without one", () => {
+  assert.equal(state(base({ wallet: { present: false, asked: false, address: null } })), "nowallet");
+  assert.equal(state(base({ wallet: { present: false, asked: true, address: null }, status: CLOSING })), "nowallet");
+});
+
+test("#connect: sealed, Klever Wallet present or still being looked for, no address yet", () => {
+  assert.equal(state(base()), "connect");
+  assert.equal(state(base({ wallet: { present: null, asked: false, address: null } })), "connect");
+});
+
+test("connected while the balance is read: loading; a balance that could not be read: unreadable", () => {
+  assert.equal(state(connected(null)), "loading");
+  assert.equal(state(connected({ error: "finalOf: the node answered 500" })), "unreadable");
+});
+
+test("#balance: connected with a sealed balance that was not claimed", () => {
+  assert.equal(state(connected(OWED)), "balance");
+});
+
+test("#none: no balance, a balance of zero, or already claimed", () => {
+  assert.equal(state(connected({ known: false, amount: 0n, claimed: false })), "none");
+  assert.equal(state(connected({ known: true, amount: 0n, claimed: false })), "none");
+  assert.equal(state(connected({ known: true, amount: 120000000n, claimed: true })), "none");
+});
+
+test("#pending: approving in the wallet, then waiting for the network", () => {
+  assert.equal(state(connected(OWED, { phase: "approve", amount: 120000000n })), "pending");
+  assert.equal(state(connected(OWED, { phase: "waiting", amount: 120000000n, hash: f.TX_HASH })), "pending");
+});
+
+test("#done: the claim went through", () => {
+  assert.equal(state(connected({ known: true, amount: 120000000n, claimed: true }, { phase: "done", amount: 120000000n, hash: f.TX_HASH, at: 1 })), "done");
+});
+
+test("#error: cancelled in the wallet; #failed: refused by the network", () => {
+  assert.equal(state(connected(OWED, { phase: "cancelled", amount: 120000000n })), "error");
+  assert.equal(state(connected(OWED, { phase: "failed", amount: 120000000n, reason: core.FEE_SHORT })), "failed");
+});
+
+test("a failed claim whose balance shows claimed afterwards is none", () => {
+  assert.equal(state(connected({ known: true, amount: 120000000n, claimed: true }, { phase: "failed", amount: 120000000n })), "none");
+});
+
+test("the header: a chip on testnet, none on mainnet; Connect until an address is known, none next to #nowallet", () => {
+  let vm = core.viewModel(base());
+  assert.equal(vm.netChip, true);
+  assert.equal(vm.netChipLong, "Klever testnet");
+  assert.equal(vm.netChipShort, "Testnet");
+  assert.equal(vm.netLong, "KleverChain testnet");
+  assert.equal(vm.showConnect, true);
+  assert.equal(vm.showAddr, false);
+  vm = core.viewModel(base({ entry: Object.assign({}, base().entry, { network: "mainnet" }) }));
+  assert.equal(vm.netChip, false);
+  assert.equal(vm.netLong, "KleverChain mainnet");
+  vm = core.viewModel(connected(OWED));
+  assert.equal(vm.showConnect, false);
+  assert.equal(vm.showAddr, true);
+  assert.equal(vm.avatar, player().slice(-2));
+  vm = core.viewModel(base({ wallet: { present: false, asked: false, address: null } }));
+  assert.equal(vm.card, "nowallet");
+  assert.equal(vm.showConnect, false);
+});
+
+test("#connect and #none name the freeze time in UTC", () => {
+  let vm = core.viewModel(base());
+  assert.equal(vm.card, "connect");
+  assert.equal(vm.freezeText, "23 Nov 2026, 16:00 UTC");
+  vm = core.viewModel(connected({ known: false, amount: 0n, claimed: false }));
+  assert.equal(vm.card, "none");
+  assert.equal(vm.freezeText, "23 Nov 2026, 16:00 UTC");
+});
+
+test("#balance: the amount in full, the seal time, and the button with the amount and the token", () => {
+  const vm = core.viewModel(connected(OWED));
+  assert.equal(vm.card, "balance");
+  assert.equal(vm.amount, "120.000000");
+  assert.equal(vm.token, "TKUNAI");
+  assert.equal(vm.sealText, "24 Nov 2026, 18:30 UTC");
+  assert.equal(vm.claimLabel, "Withdraw 120.000000 TKUNAI");
+  assert.equal(vm.addrShort, player().slice(0, 7) + "…" + player().slice(-4));
+  assert.equal(vm.claimDisabled, false);
+});
+
+test("#pending: approve first, then wait for the network", () => {
+  let vm = core.viewModel(connected(OWED, { phase: "approve", amount: 120000000n }));
+  assert.equal(vm.card, "pending");
+  assert.equal(vm.pendingTitle, "Approve it in Klever Wallet");
+  assert.equal(vm.pendingLine, "Your wallet shows a call to claimFinal on the contract. Check it and approve.");
+  assert.equal(vm.pendingAmount, "120.000000 TKUNAI → " + vm.addrShort);
+  vm = core.viewModel(connected(OWED, { phase: "waiting", amount: 120000000n, hash: f.TX_HASH }));
+  assert.equal(vm.pendingTitle, "Waiting for the network");
+  assert.equal(vm.pendingLine, "Sent. It usually takes a few seconds; keep this page open.");
+});
+
+test("#done: the amount, the transaction and its time, and the KleverScan link", () => {
+  const vm = core.viewModel(connected({ known: true, amount: 120000000n, claimed: true }, { phase: "done", amount: 120000000n, hash: f.TX_HASH, at: Date.UTC(2026, 10, 27, 9, 14) }));
+  assert.equal(vm.card, "done");
+  assert.equal(vm.doneTitle, "120.000000 TKUNAI is in your wallet");
+  assert.equal(vm.txShort, "7f3c9a…b21e04");
+  assert.equal(vm.doneText, "27 Nov 2026, 09:14 UTC");
+  assert.equal(vm.explorerHref, "https://testnet.kleverscan.org/transaction/" + f.TX_HASH);
+});
+
+test("#closing: until the freeze, a countdown, and the link to the casino site's withdraw screen", () => {
+  const vm = core.viewModel(base({ status: CLOSING, sealed: null, now: Date.UTC(2026, 10, 21, 8, 47) }));
+  assert.equal(vm.card, "notyet");
+  assert.equal(vm.nyCap, "KunaiKash is closing");
+  assert.equal(vm.nyTitle, "Withdraw on the casino site until 23 Nov 2026, 16:00 UTC");
+  assert.equal(vm.nyClockLabel, "Site withdrawals stop in");
+  assert.equal(vm.nyClock, "2 d 07:13:00");
+  assert.equal(vm.nyHasSite, true);
+  assert.equal(vm.siteHref, "https://play.test.kunaikash.com/withdraw");
+  assert.equal(vm.stateText, "Closing");
+  assert.equal(vm.listNotYet, true);
+  assert.equal(vm.listShown, false);
+});
+
+test("#frozen: when the site stopped, and no link", () => {
+  const vm = core.viewModel(base({ status: FROZEN, sealed: null, now: Date.UTC(2026, 10, 23, 17, 40) }));
+  assert.equal(vm.nyCap, "KunaiKash is closed");
+  assert.equal(vm.nyTitle, "Final balances are being sealed");
+  assert.match(vm.nyLine, /^Withdrawals through the site stopped on 23 Nov 2026, 16:00 UTC\./);
+  assert.equal(vm.nyClockLabel, "Stopped");
+  assert.equal(vm.nyClock, "23 Nov 2026, 16:00 UTC");
+  assert.equal(vm.nyHasSite, false);
+  assert.equal(vm.stateText, "Frozen");
+  assert.equal(vm.listNotYet, true);
+});
+
+test("#veto: claims open at the veto end, a countdown, and the sealed list already shown", () => {
+  const vm = core.viewModel(base({ status: VETO, sealed: Object.assign({}, LIST, { still: LIST.total }), now: Date.UTC(2026, 10, 24, 19, 12) }));
+  assert.equal(vm.nyCap, "Final balances sealed");
+  assert.equal(vm.nyTitle, "Claims open on 25 Nov 2026, 18:30 UTC");
+  assert.equal(vm.nyClockLabel, "Claims open in");
+  assert.equal(vm.nyClock, "23:18:00");
+  assert.equal(vm.nyHasSite, false);
+  assert.equal(vm.stateText, "Sealed, 24-hour check");
+  assert.equal(vm.listShown, true);
+  assert.equal(vm.sealOpenText, "18,402.551200 TKUNAI");
+});
+
+test("#error and #failed: the plate's words, the untouched balance, and the button back", () => {
+  let vm = core.viewModel(connected(OWED, { phase: "cancelled", amount: 120000000n, reason: "User rejected" }));
+  assert.equal(vm.card, "error");
+  assert.equal(vm.errTitle, "You did not approve it");
+  assert.equal(vm.errLine, "The withdrawal was cancelled in Klever Wallet. Nothing was sent.");
+  assert.equal(vm.untouched, "120.000000 TKUNAI");
+  // The card is the plate's: no line of its own under the plate's words.
+  assert.equal(vm.errDetail, undefined);
+  vm = core.viewModel(connected(OWED, { phase: "failed", amount: 120000000n, reason: core.FEE_SHORT }));
+  assert.equal(vm.card, "error");
+  assert.equal(vm.errTitle, "The network did not take it");
+  assert.equal(vm.errLine, "The transaction did not go through, for example because the wallet had too little KLV for the fee. Add a little KLV and try again.");
+  assert.equal(vm.errDetail, undefined);
+});
+
+test("the sealed list: players, total, still to claim and the hash, from the contract's views", () => {
+  const vm = core.viewModel(base());
+  assert.equal(vm.listShown, true);
+  assert.equal(vm.listNotYet, false);
+  assert.equal(vm.sealCount, "214");
+  assert.equal(vm.sealTotalText, "18,402.551200 TKUNAI");
+  assert.equal(vm.sealOpenText, "10,002.551200 TKUNAI");
+  assert.equal(vm.hash, f.SEAL_HASH);
+  assert.equal(vm.hashShort, "9c41e0…d7a352");
+  assert.equal(vm.stateText, "Sealed · claims open");
+  assert.equal(vm.stateColor, "#5fd39c");
+  assert.equal(vm.finalBalancesHref, null);
+});
+
+test("the contract panel: the address in short, the token label and id, the network", () => {
+  const vm = core.viewModel(base());
+  assert.equal(vm.contractShort, "klv1qqqq…acu7");
+  assert.equal(vm.contract, f.CONTRACT);
+  assert.equal(vm.token, "TKUNAI");
+  assert.equal(vm.tokenId, "TKUNAI-125X");
+});
+
+test("a contract outside the list: the claim stays off until the box is ticked", () => {
+  assert.equal(core.viewModel(Object.assign(connected(OWED), { foreign: true, confirmed: false })).claimDisabled, true);
+  assert.equal(core.viewModel(Object.assign(connected(OWED), { foreign: true, confirmed: true })).claimDisabled, false);
+});
+
+test("a page that cannot start says why, and shows nothing else", () => {
+  const vm = core.viewModel({ fatal: "contracts.json: default does not name an entry of contracts", entry: null });
+  assert.equal(vm.card, "unreadable");
+  assert.equal(vm.badLine, "contracts.json: default does not name an entry of contracts");
+  assert.equal(vm.badRetry, false);
+  assert.equal(vm.hasEntry, false);
+  assert.equal(vm.showConnect, false);
+  assert.equal(vm.netChip, false);
+});
