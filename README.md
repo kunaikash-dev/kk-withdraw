@@ -93,7 +93,10 @@ balance (`finalOf`) in every contract that has a sealed list (in its 24-hour che
 - `node` and `api` must be the node and the API of the entry's network.
 - `site` is the casino site. The page links to its withdraw screen (`<site>/withdraw`) while the contract is not sealed.
 - `finalBalances` is the URL of the published `final-balances.json` of the closing procedure, or `null` while there
-  is none. With a URL, the sealed list offers it for download.
+  is none. With a URL, the sealed list offers it for download. The closing procedure publishes it in this repository
+  as `final-balances/<contract address>.json`: the `balances` array of its export, unchanged and in its order (the
+  sealed hash follows that order), so the URL is
+  `https://kunaikash-dev.github.io/kk-withdraw/final-balances/<contract address>.json`.
 - `default` names the entry selected before a wallet is connected, when the link names no contract. While a contract
   is closing, make it the default, so a visitor sees its closing state and the link to the casino site first.
 
