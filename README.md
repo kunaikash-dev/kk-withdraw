@@ -1,9 +1,10 @@
 # Withdraw your final balance (KunaiKash)
 
-A static page for a player of a closed KunaiKash casino contract. It claims the player's final balance with the
-contract's `claimFinal` endpoint, straight from the contract to the player's wallet. It talks to two things only: the
-Klever Wallet extension in the player's browser, and the public Klever node and API of the contract's network. There
-is no casino server behind it, no library, no build step and no dependency.
+A static page for a player of a closed KunaiKash casino contract. It looks for the player's address in every closed
+contract of its config and claims a final balance with the contract's `claimFinal` endpoint, straight from the
+contract to the player's wallet. It talks to two things only: the Klever Wallet extension in the player's browser, and
+the public Klever node and API of each contract's network. There is no casino server behind it, no library, no build
+step and no dependency.
 
 ## Files
 
@@ -37,6 +38,26 @@ the extension sees how to get it.
 
 All dates are in UTC. All amounts are written in full, at the token's precision.
 
+### Every closed contract
+
+The page reads the `status` of every contract in `contracts.json`. After connecting, it reads the address's final
+balance (`finalOf`) in every contract that has a sealed list (in its 24-hour check, or sealed).
+
+- The big card shows the selected contract, named in its caption ("Your final balance · Testnet 1"). After
+  connecting, the selected contract is the first one, in the order of `contracts.json`, with a balance to claim; a
+  contract chosen by the link stays selected when it has one. With no balance to claim anywhere, a balance still in
+  its 24-hour check is selected, and that contract's state is shown.
+- Under the Withdraw button, "In the other closed contracts" lists every other contract: a Withdraw button with the
+  amount where the address holds a balance (it selects that contract), "Nothing to claim" where it holds none, and the
+  contract's state (Closing, Frozen, Open) where there is no sealed list yet.
+- "Nothing to claim" is shown only when no contract holds a balance for the address, and only once every contract
+  was read.
+- In the right column, "Closed contracts" selects the contract the two panels below describe: its state, address,
+  token, network and sealed list. The big card follows the selection, with one exception: while another contract holds
+  a balance, a sealed contract that holds nothing for the address changes only the panels, and the card stays on the
+  balance. A contract that is not sealed yet shows its closing, frozen or 24-hour state when selected.
+- With one contract in `contracts.json`, neither the other-contracts block nor the selector is shown.
+
 ## contracts.json
 
 ```json
@@ -48,6 +69,8 @@ All dates are in UTC. All amounts are written in full, at the token's precision.
   },
   "contracts": {
     "<contract address>": {
+      "name": "Testnet 1",
+      "closed": "2026-11",
       "network": "testnet",
       "contract": "<contract address>",
       "token": { "id": "TKUNAI-125X", "label": "TKUNAI" },
@@ -62,26 +85,32 @@ All dates are in UTC. All amounts are written in full, at the token's precision.
 ```
 
 - `networks` holds the public node, API and explorer of each network. Only `testnet` and `mainnet` exist.
+- `contracts` lists every closed contract, in the order the page shows them and looks for a balance in.
 - An entry is keyed by its contract address, in lowercase, and `contract` repeats it.
+- `name` is the contract's name on the page, 1 to 40 characters, different for every entry. `closed` is the year and
+  month it closed, `YYYY-MM`; the page writes it as "closed Nov 2026".
 - `token.id` is the play token's id, `token.label` the name shown next to amounts, `precision` its decimals.
 - `node` and `api` must be the node and the API of the entry's network.
 - `site` is the casino site. The page links to its withdraw screen (`<site>/withdraw`) while the contract is not sealed.
 - `finalBalances` is the URL of the published `final-balances.json` of the closing procedure, or `null` while there
   is none. With a URL, the sealed list offers it for download.
-- `default` names the entry the page uses when the link names no contract.
+- `default` names the entry selected before a wallet is connected, when the link names no contract. While a contract
+  is closing, make it the default, so a visitor sees its closing state and the link to the casino site first.
 
-The page checks the file before it does anything else: a Klever address with a valid checksum, a token id, a whole
-precision from 0 to 18, and https URLs only (no user, query or fragment). A bad entry stops the page with the reason on
-screen.
+The page checks the file before it does anything else: a Klever address with a valid checksum, a name, a close month,
+a token id, a whole precision from 0 to 18, and https URLs only (no user, query or fragment). A bad entry stops the page
+with the reason on screen.
 
-### Adding the new contract
+### Adding a closed contract
 
-The contract of the coming launch has no address yet. Once it is deployed, add this one entry inside `contracts`,
-after the entry that is there (with a comma between the two), and replace both `<new contract address>` with the
-deployed address in lowercase:
+Only a contract with `claimFinal` belongs in the list (protocol 6 and later). Add one entry inside `contracts`, after
+the last one (with a comma between the two), replace both `<new contract address>` with the deployed address in
+lowercase, and set its name and the month it closed:
 
 ```json
     "<new contract address>": {
+      "name": "Testnet 2",
+      "closed": "2027-03",
       "network": "testnet",
       "contract": "<new contract address>",
       "token": { "id": "TKUNAI-125X", "label": "TKUNAI" },
@@ -94,19 +123,21 @@ deployed address in lowercase:
 ```
 
 If that contract uses another play token, set `token` and `precision` to it. If it runs on mainnet, set `network` to
-`mainnet` and `node` and `api` to the mainnet ones above. Leave `default` on the current contract until the new one is
-the contract players claim from. `npm test` checks the file.
+`mainnet` and `node` and `api` to the mainnet ones above. Set `default` to the contract a visitor should see first
+before connecting. `npm test` checks the file.
 
 Before that entry exists, the page already works for the new contract through the link (below):
 `?contract=<new contract address>&token=TKUNAI-125X&network=testnet`.
 
 ## The link
 
-- No parameter: the `default` entry.
-- `?contract=<address>` of an entry in `contracts.json`: that entry. A `token=` or `network=` next to it changes nothing.
+- No parameter: every entry, the `default` one selected.
+- `?contract=<address>` of an entry in `contracts.json`: every entry, that one selected. A `token=` or `network=` next to
+  it changes nothing.
 - `?contract=<address>` of a contract that is not in `contracts.json`: only together with `token=<token id>` and
-  `network=testnet` or `network=mainnet`. The page then shows a warning and builds no claim until the player ticks that
-  he compared the address with the one the casino published. The token's precision is read from the network's API.
+  `network=testnet` or `network=mainnet`. The page then looks in that contract alone, shows a warning and builds no claim
+  until the player ticks that he compared the address with the one the casino published. The token's precision is read
+  from the network's API.
 - The node and the API always come from the config's network. `node=` or `api=` in a link is ignored.
 
 ## The claim
@@ -144,7 +175,9 @@ until it says `success` or `fail`, for at most two minutes; then the contract's 
 
 ## The contract's views the page reads
 
-All through `POST <node>/vm/query`.
+All through `POST <node>/vm/query`, at the node of each contract's network: `status` in every contract, `finalOf`
+after connecting in every contract with a sealed list, and the four views of the sealed list for the contract the
+panels show.
 
 | View | For |
 |---|---|
@@ -194,8 +227,10 @@ npm test
 
 Plain `node --test`, no dependency, no network: the node, the API and the wallet are fakes. The tests cover the
 config and the link rules, the claim call and both fee routes, the reads of the views, the state the page shows for
-every case, the amounts and the dates, and the files themselves (nothing loaded from another host, no inline script or
-event handler, every loaded file present, a licence beside every font).
+every case, every closed contract (the reads in each, the selection, the other-contracts block, the selector, and
+"Nothing to claim" only with no balance anywhere), the amounts and the dates, the markup against the design plate,
+and the files themselves (nothing loaded from another host, no inline script or event handler, every loaded file
+present, a licence beside every font).
 
 ## Hosting
 

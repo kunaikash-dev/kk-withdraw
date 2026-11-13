@@ -1,6 +1,6 @@
 /*
- * The withdraw page in the browser. It reads contracts.json, the Klever Wallet extension and the
- * contract, and fills index.html. What to show is decided in core.js (window.KKWithdraw).
+ * The withdraw page in the browser. It reads contracts.json, the Klever Wallet extension and every contract of
+ * the config, and fills index.html. What to show is decided in core.js (window.KKWithdraw).
  */
 (function () {
   "use strict";
@@ -13,15 +13,13 @@
   var COPIED_MS = 1600;
   var DEADLINE_REREAD_MS = 30000;
 
+  // contracts: one { entry, status, sealed, final, claim } per contract the page looks in, in the config's order.
   var model = {
     fatal: null,
-    entry: null,
+    contracts: [],
+    selected: 0,
     foreign: false,
     confirmed: false,
-    status: null,
-    sealed: null,
-    final: null,
-    claim: null,
     note: "",
     wallet: { present: null, asked: false, address: null },
     copied: { contract: false, hash: false }
@@ -29,7 +27,7 @@
   var vm = null;
   var walletTimer = null;
   var reading = null;
-  var lastDeadlineRead = 0;
+  var drawn = {};
 
   function fetchFn(url, init) {
     return window.fetch(url, init);
@@ -46,6 +44,59 @@
   function each(selector, run) {
     var list = document.querySelectorAll(selector);
     for (var i = 0; i < list.length; i++) run(list[i]);
+  }
+
+  function contractAt(index) {
+    return model.contracts[index] || null;
+  }
+
+  // A list (the other closed contracts, the selector) is built from its template, and built again only
+  // when what it shows changed.
+  function drawList(boxId, templateId, rows, fill) {
+    var box = document.getElementById(boxId);
+    var template = document.getElementById(templateId);
+    if (!box || !template) return;
+    var key = JSON.stringify(rows);
+    if (drawn[boxId] === key) return;
+    drawn[boxId] = key;
+    while (box.firstChild) box.removeChild(box.firstChild);
+    rows.forEach(function (row) {
+      var item = template.content.firstElementChild.cloneNode(true);
+      fill(item, row);
+      box.appendChild(item);
+    });
+  }
+
+  function fillSub(item, selector, text) {
+    var sub = item.querySelector(selector);
+    sub.textContent = text;
+    sub.hidden = !text;
+  }
+
+  // A row of the other closed contracts: a Withdraw button that selects the contract, or a line.
+  function fillOther(item, row) {
+    item.querySelector('[data-o="name"]').textContent = row.name;
+    fillSub(item, '[data-o="sub"]', row.sub);
+    var pick = item.querySelector('[data-o="pick"]');
+    var text = item.querySelector('[data-o="text"]');
+    pick.hidden = !row.can;
+    text.hidden = row.can;
+    (row.can ? pick : text).textContent = row.label;
+    pick.addEventListener("click", function (event) {
+      event.preventDefault();
+      select(row.index);
+    });
+  }
+
+  // A tab of the selector. Which tab is selected is set on every render, without building the list again.
+  function fillTab(item, row) {
+    item.querySelector('[data-t="name"]').textContent = row.name;
+    fillSub(item, '[data-t="sub"]', row.sub);
+    item.setAttribute("data-index", String(row.index));
+    item.addEventListener("click", function (event) {
+      event.preventDefault();
+      select(row.index);
+    });
   }
 
   function render() {
@@ -66,53 +117,73 @@
       else el.removeAttribute("href");
     });
     each("[data-claim]", function (el) { el.disabled = !!vm.claimDisabled; });
+    drawList("others", "other-row", vm.others || [], fillOther);
+    drawList("tabs", "tab-row", (vm.tabs || []).map(function (tab) { return { index: tab.index, name: tab.name, sub: tab.sub }; }), fillTab);
+    each("#tabs [data-index]", function (el) {
+      el.setAttribute("aria-selected", Number(el.getAttribute("data-index")) === vm.selected ? "true" : "false");
+    });
     var stateText = document.getElementById("state-text");
     if (stateText) stateText.style.color = vm.stateColor || "";
     var tick = document.getElementById("foreign-ok");
     if (tick) tick.checked = !!model.confirmed;
   }
 
-  // ---- reading the contract ----
+  // ---- reading the contracts ----
 
-  async function readFinal() {
+  // The final balance of the address in every contract with a sealed list. False when the wallet moved
+  // to another address while they were read: the answers are then not used.
+  async function readFinals(address) {
+    var finals = await K.readFinals(fetchFn, model.contracts, address);
+    if (model.wallet.address !== address) return false;
+    model.contracts.forEach(function (contract, i) { contract.final = finals[i]; });
+    return true;
+  }
+
+  async function readFinalOf(contract) {
     var address = model.wallet.address;
     if (!address) return;
+    var finals = await K.readFinals(fetchFn, [contract], address);
+    if (model.wallet.address === address) contract.final = finals[0];
+  }
+
+  // The sealed list is read for the contract the panels show, when it is shown.
+  async function ensureSealed(contract, again) {
+    if (!contract) return;
+    var phase = K.phaseOf(contract.status);
+    if (phase !== "veto" && phase !== "sealed") {
+      contract.sealed = null;
+      return;
+    }
+    if (contract.sealed && !again) return;
     try {
-      var final = await K.readFinal(fetchFn, model.entry, address);
-      if (model.wallet.address === address) model.final = final;
+      contract.sealed = await K.readSealedList(fetchFn, contract.entry);
     } catch (error) {
-      if (model.wallet.address === address) model.final = { error: messageOf(error) };
+      contract.sealed = { error: messageOf(error) };
+    }
+  }
+
+  // After the balances are read: the first contract with a balance to claim, unless the selected one has one.
+  function autoSelect() {
+    var index = K.pickContract(model.contracts, model.selected);
+    if (index !== model.selected) {
+      model.selected = index;
+      model.copied = { contract: false, hash: false };
     }
   }
 
   async function readAllNow() {
-    if (model.entry.precision === null) {
-      try {
-        model.entry.precision = await K.readPrecision(fetchFn, model.entry);
-      } catch (error) {
-        model.status = { error: messageOf(error) };
-        render();
-        return;
-      }
-    }
-    try {
-      model.status = await K.readStatus(fetchFn, model.entry);
-    } catch (error) {
-      model.status = { error: messageOf(error) };
-      render();
-      return;
-    }
-    var phase = K.phaseOf(model.status);
-    if (phase === "veto" || phase === "sealed") {
-      try {
-        model.sealed = await K.readSealedList(fetchFn, model.entry);
-      } catch (error) {
-        model.sealed = { error: messageOf(error) };
-      }
-    } else {
-      model.sealed = null;
-    }
-    if (phase === "sealed") await readFinal();
+    var statuses = await K.readStatuses(fetchFn, model.contracts);
+    model.contracts.forEach(function (contract, i) {
+      contract.status = statuses[i];
+      contract.sealed = null;
+    });
+    render();
+    var address = model.wallet.address;
+    var jobs = [ensureSealed(contractAt(model.selected), true)];
+    if (address) jobs.push(readFinals(address).then(function (fresh) { if (fresh) autoSelect(); }));
+    await Promise.all(jobs);
+    render();
+    await ensureSealed(contractAt(model.selected));
     render();
   }
 
@@ -125,6 +196,27 @@
       });
     }
     return reading;
+  }
+
+  // One contract again, once its countdown has run out.
+  async function readOne(contract) {
+    var statuses = await K.readStatuses(fetchFn, [contract]);
+    contract.status = statuses[0];
+    if (contract === contractAt(model.selected)) await ensureSealed(contract, true);
+    else contract.sealed = null;
+    await readFinalOf(contract);
+    render();
+  }
+
+  function select(index) {
+    var contract = contractAt(index);
+    if (!contract) return;
+    if (index !== model.selected) {
+      model.selected = index;
+      model.copied = { contract: false, hash: false };
+    }
+    render();
+    ensureSealed(contract).then(render);
   }
 
   // ---- the wallet ----
@@ -155,6 +247,22 @@
     }, WALLET_POLL_MS);
   }
 
+  // A new address: what was read or claimed for the old one no longer counts; every contract is read again.
+  async function adopt(address) {
+    if (address !== model.wallet.address) {
+      model.contracts.forEach(function (contract) {
+        contract.claim = null;
+        contract.final = null;
+      });
+    }
+    model.wallet.address = address;
+    render();
+    if (await readFinals(address)) autoSelect();
+    render();
+    await ensureSealed(contractAt(model.selected));
+    render();
+  }
+
   async function connect() {
     model.note = "";
     model.wallet.asked = true;
@@ -166,22 +274,13 @@
     model.wallet.present = true;
     var address;
     try {
-      address = await K.connectWallet(window, model.entry);
+      address = await K.connectWallet(window, contractAt(model.selected).entry);
     } catch (error) {
       model.note = "Klever Wallet did not connect: " + messageOf(error);
       render();
       return;
     }
-    if (address !== model.wallet.address) {
-      model.claim = null;
-      model.final = null;
-    }
-    model.wallet.address = address;
-    render();
-    if (K.phaseOf(model.status) === "sealed") {
-      await readFinal();
-      render();
-    }
+    await adopt(address);
   }
 
   function checkAgain() {
@@ -193,51 +292,60 @@
 
   // ---- the claim ----
 
-  async function settle(hash, amount, at) {
-    model.claim = { phase: "done", amount: amount, hash: hash, at: at };
-    await readFinal();
+  function claimOnItsWay() {
+    return model.contracts.some(function (contract) {
+      return !!contract.claim && (contract.claim.phase === "approve" || contract.claim.phase === "waiting");
+    });
+  }
+
+  async function settle(contract, hash, amount, at) {
+    contract.claim = { phase: "done", amount: amount, hash: hash, at: at };
+    await readFinalOf(contract);
     try {
-      model.sealed = await K.readSealedList(fetchFn, model.entry);
+      contract.sealed = await K.readSealedList(fetchFn, contract.entry);
     } catch (error) {
       // The list read before the claim stays on the page.
     }
     render();
   }
 
-  async function follow(hash, amount) {
+  async function follow(contract, hash, amount) {
     for (var waited = 0; waited < TX_WAIT_MS; waited += TX_POLL_MS) {
       await sleep(TX_POLL_MS);
       var record;
       try {
-        record = await K.readTransaction(fetchFn, model.entry, hash);
+        record = await K.readTransaction(fetchFn, contract.entry, hash);
       } catch (error) {
         record = { status: "pending" };
       }
       if (record.status === "success") {
-        await settle(hash, amount, record.at || Date.now());
+        await settle(contract, hash, amount, record.at || Date.now());
         return;
       }
       if (record.status === "failed") {
-        model.claim = { phase: "failed", amount: amount, hash: hash, reason: record.reason };
-        await readFinal();
+        contract.claim = { phase: "failed", amount: amount, hash: hash, reason: record.reason };
+        await readFinalOf(contract);
         render();
         return;
       }
     }
     // No answer in time: the balance itself says whether the claim went through.
-    await readFinal();
-    if (model.final && model.final.claimed) {
-      await settle(hash, amount, Date.now());
+    await readFinalOf(contract);
+    if (contract.final && contract.final.claimed) {
+      await settle(contract, hash, amount, Date.now());
       return;
     }
-    model.claim = { phase: "failed", amount: amount, hash: hash, reason: K.NOT_CONFIRMED };
+    contract.claim = { phase: "failed", amount: amount, hash: hash, reason: K.NOT_CONFIRMED };
     render();
   }
 
+  // The claim of the contract the big card shows.
   async function claim() {
-    var final = model.final;
+    var contract = contractAt(vm ? vm.cardIndex : model.selected);
+    if (!contract) return;
+    var final = contract.final;
     if (!final || final.error || !final.known || final.claimed) return;
-    if (model.claim && (model.claim.phase === "approve" || model.claim.phase === "waiting")) return;
+    if (claimOnItsWay()) return;
     model.note = "";
     if (model.foreign && !model.confirmed) {
       model.note = K.FOREIGN;
@@ -245,42 +353,38 @@
       return;
     }
     var amount = final.amount;
-    model.claim = { phase: "approve", amount: amount };
+    contract.claim = { phase: "approve", amount: amount };
     render();
     var outcome = await K.runClaim({
       host: window,
-      entry: model.entry,
+      entry: contract.entry,
       foreign: model.foreign,
       confirmed: model.confirmed,
       address: model.wallet.address,
       fetchFn: fetchFn
     });
     if (outcome.phase === "moved") {
-      model.claim = null;
-      model.final = null;
-      model.wallet.address = outcome.address;
+      contract.claim = null;
       model.note = outcome.reason;
-      render();
-      await readFinal();
-      render();
+      await adopt(outcome.address);
       return;
     }
     if (outcome.phase === "refused") {
-      model.claim = null;
+      contract.claim = null;
       model.note = outcome.reason;
       render();
       return;
     }
     if (outcome.phase !== "waiting") {
-      model.claim = { phase: outcome.phase, amount: amount, reason: outcome.reason };
+      contract.claim = { phase: outcome.phase, amount: amount, reason: outcome.reason };
       render();
-      await readFinal();
+      await readFinalOf(contract);
       render();
       return;
     }
-    model.claim = { phase: "waiting", amount: amount, hash: outcome.hash };
+    contract.claim = { phase: "waiting", amount: amount, hash: outcome.hash };
     render();
-    await follow(outcome.hash, amount);
+    await follow(contract, outcome.hash, amount);
   }
 
   // ---- the rest ----
@@ -298,14 +402,20 @@
   }
 
   function tick() {
-    var phase = K.phaseOf(model.status);
-    if (phase !== "closing" && phase !== "veto") return;
-    render();
-    var deadline = Number(phase === "closing" ? model.status.freezeAt : model.status.vetoEnds) * 1000;
-    if (Date.now() >= deadline && Date.now() - lastDeadlineRead >= DEADLINE_REREAD_MS) {
-      lastDeadlineRead = Date.now();
-      readAll();
-    }
+    if (vm && (vm.state === "closing" || vm.state === "veto")) render();
+    var now = Date.now();
+    model.contracts.forEach(function (contract) {
+      var phase = K.phaseOf(contract.status);
+      if (phase !== "closing" && phase !== "veto") return;
+      var deadline = Number(phase === "closing" ? contract.status.freezeAt : contract.status.vetoEnds) * 1000;
+      if (now >= deadline && now - (contract.deadlineRead || 0) >= DEADLINE_REREAD_MS) {
+        contract.deadlineRead = now;
+        readOne(contract).catch(function (error) {
+          model.note = messageOf(error);
+          render();
+        });
+      }
+    });
   }
 
   async function boot() {
@@ -320,8 +430,11 @@
       return;
     }
     try {
-      var chosen = K.selectEntry(K.validateConfig(raw), window.location.search);
-      model.entry = chosen.entry;
+      var chosen = K.selectContracts(K.validateConfig(raw), window.location.search);
+      model.contracts = chosen.list.map(function (entry) {
+        return { entry: entry, status: null, sealed: null, final: null, claim: null };
+      });
+      model.selected = chosen.selected;
       model.foreign = chosen.foreign;
     } catch (error) {
       model.fatal = messageOf(error);

@@ -17,7 +17,7 @@
     <div style="flex-grow: 1;"></div>
     <span data-show="netChip" hidden style="display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 8px; border: 1px solid #3a4a8a; color: #b3bdff; font-size: 12px; font-weight: 700; white-space: nowrap;"><span style="width: 7px; height: 7px; border-radius: 50%; background: #fbbf24;"></span><span class="wd-netl" data-text="netChipLong"></span><span class="wd-nets" data-text="netChipShort"></span></span>
     <button type="button" id="head-connect" data-show="showConnect" hidden style="display: flex; align-items: center; height: 44px; padding: 0 16px; border-radius: 10px; border: 0; background: #e544b9; color: #11083b; font-weight: 700; font-size: 14px; white-space: nowrap; cursor: pointer;">Connect wallet</button>
-    <span data-show="showAddr" hidden style="display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 12px; border-radius: 10px; background: #0c1336; border: 1px solid #1f2a63;"><span data-text="avatar" style="display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: #e544b9; color: #11083b; font-weight: 800; font-size: 10px;"></span><span class="num" data-text="addrShort" style="font-size: 13px; color: #fff; white-space: nowrap;"></span></span>
+    <span data-show="showAddr" hidden style="display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 12px; border-radius: 10px; background: #0c1336; border: 1px solid #1f2a63;"><span class="wd-av" data-text="avatar" style="display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: #e544b9; color: #11083b; font-weight: 800; font-size: 10px;"></span><span class="num" data-text="addrShort" style="font-size: 13px; color: #fff; white-space: nowrap;"></span></span>
   </div>
 
   <div class="wd-wrap">
@@ -53,18 +53,24 @@
       <div class="dc" data-card="connect" hidden>
         <span class="wd-cap" style="color: #5fd39c;">KunaiKash is closed · final balances sealed</span>
         <span class="display wd-title" style="font-size: 30px; color: #fff; line-height: 1.12;">Withdraw your final balance</span>
-        <span style="font-size: 14.5px; line-height: 1.6; color: #b9c1e6;">The casino has closed. What you had in it on <span data-text="freezeText"></span> is your final balance, sealed on chain. It stays yours, with no deadline. You claim it yourself, straight from the contract to your wallet: this page does not need our server.</span>
+        <span style="font-size: 14.5px; line-height: 1.6; color: #b9c1e6;">The casino has closed. What you had in it at that moment is your final balance, sealed on chain. This page looks in every closed KunaiKash contract for your address. It stays yours, with no deadline. You claim it yourself, straight from the contract to your wallet: this page does not need our server.</span>
         <button type="button" class="wd-main" id="connect-main" style="background: #e544b9; color: #11083b;">Connect Klever Wallet</button>
         <span style="font-size: 12.5px; line-height: 1.5; color: #8b97c9;">Connecting only reads your address. Nothing is sent until you press Withdraw and approve it in your wallet.</span>
       </div>
 
       <!-- connected, a final balance to claim -->
       <div class="dc" data-card="balance" hidden>
-        <span class="wd-cap" style="color: #5fd39c;">Your final balance</span>
+        <span class="wd-cap" style="color: #5fd39c;">Your final balance · <span data-text="cName"></span></span>
         <span style="display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;"><span class="num wd-big" data-text="amount" style="font-size: 44px; font-weight: 700; color: #fff; line-height: 1;"></span><span data-text="token" style="font-size: 18px; font-weight: 700; color: #8b97c9;"></span></span>
         <span style="font-size: 14px; line-height: 1.55; color: #b9c1e6;">Sealed on chain for <span class="num" data-text="addrShort" style="color: #fff;"></span> on <span data-text="sealText"></span>. It goes in full to this same address.</span>
         <button type="button" class="wd-main" id="claim" data-claim data-text="claimLabel" style="background: #5fd39c; color: #06240f;"></button>
         <span style="font-size: 12.5px; line-height: 1.5; color: #8b97c9;">Klever Wallet shows the transaction before you approve it. You pay a small network fee in KLV from this wallet, so keep a little KLV in it.</span>
+        <!-- the page looks in every closed contract of its config for the connected address -->
+        <div data-show="showOthers" hidden style="display: flex; flex-direction: column; gap: 8px; padding-top: 14px; border-top: 1px solid #2c3a7c;">
+          <span class="wd-cap">In the other closed contracts</span>
+          <div class="dc" id="others"></div>
+          <template id="other-row"><div class="wd-oc"><span style="display: flex; flex-direction: column; gap: 2px; min-width: 0;"><span data-o="name" style="font-size: 14px; font-weight: 700; color: #fff;"></span><span data-o="sub" style="font-size: 12.5px; color: #8b97c9;"></span></span><button type="button" class="wd-sec" data-o="pick" style="flex: none; border-color: rgba(95,211,156,.6); color: #5fd39c;"></button><span data-o="text" style="flex: none; font-size: 13px; color: #8b97c9;"></span></div></template>
+        </div>
       </div>
 
       <!-- waiting for the wallet and the chain -->
@@ -87,8 +93,8 @@
       <!-- connected, nothing to claim -->
       <div class="dc" data-card="none" hidden>
         <span class="wd-cap">Nothing to claim</span>
-        <span class="display wd-title" style="font-size: 26px; color: #fff; line-height: 1.15;">This address has no final balance here</span>
-        <span style="font-size: 14.5px; line-height: 1.6; color: #b9c1e6;">Either it had nothing in the casino on <span data-text="freezeText"></span>, or its balance has already been withdrawn. Played with another address? Switch to it in Klever Wallet and connect again.</span>
+        <span class="display wd-title" style="font-size: 26px; color: #fff; line-height: 1.15;">This address has no final balance</span>
+        <span style="font-size: 14.5px; line-height: 1.6; color: #b9c1e6;">The page looked in every closed KunaiKash contract. Either this address had nothing in the casino when it closed, or its balance has already been withdrawn. Played with another address? Switch to it in Klever Wallet and connect again.</span>
         <button type="button" class="wd-sec" id="reconnect">Connect another address</button>
       </div>
 
@@ -130,11 +136,17 @@
 
     <!-- RIGHT: check it yourself, and the way out without this page -->
     <div data-show="hasEntry" hidden style="display: flex; flex-direction: column; gap: 16px;">
+      <!-- every closed contract of the config: selects the contract the two panels below describe -->
+      <div class="wd-p" data-show="showTabs" hidden>
+        <span class="wd-cap">Closed contracts</span>
+        <div role="tablist" aria-label="Closed contracts" id="tabs" style="display: flex; flex-direction: column; gap: 6px;"></div>
+        <template id="tab-row"><button type="button" role="tab" class="wd-tab" aria-selected="false"><span data-t="name" style="font-weight: 700;"></span><span data-t="sub" style="font-size: 12.5px; opacity: .8;"></span></button></template>
+      </div>
       <div class="wd-p">
-        <span class="wd-cap">The contract</span>
+        <span class="wd-cap">The contract · <span data-text="pName"></span></span>
         <div class="wd-row"><span class="wd-k">State</span><span class="wd-v" id="state-text" data-text="stateText" style="font-weight: 700;"></span></div>
         <div class="wd-row" style="align-items: center;"><span class="wd-k">Address</span><span style="display: flex; align-items: center; gap: 8px; min-width: 0;"><span class="num wd-v" data-text="contractShort"></span><button type="button" class="wd-copy" id="copy-contract" data-text="copyAddrText" aria-label="Copy the contract address">Copy</button></span></div>
-        <div class="wd-row"><span class="wd-k">Token</span><span class="wd-v"><span data-text="token"></span> <span class="num" style="color: #8b97c9;">(<span data-text="tokenId"></span>)</span></span></div>
+        <div class="wd-row"><span class="wd-k">Token</span><span class="wd-v"><span data-text="pToken"></span> <span class="num" style="color: #8b97c9;">(<span data-text="pTokenId"></span>)</span></span></div>
         <div class="wd-row"><span class="wd-k">Network</span><span class="wd-v" data-text="netLong"></span></div>
       </div>
 

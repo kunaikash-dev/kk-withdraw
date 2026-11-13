@@ -1,0 +1,86 @@
+"use strict";
+// The page's markup and styles against the design plate WithdrawDesktop v273: the words of its cards,
+// the block of the other closed contracts, the selector of closed contracts, and the rules they need.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const ROOT = path.join(__dirname, "..");
+const html = () => fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
+const css = () => fs.readFileSync(path.join(ROOT, "style.css"), "utf8");
+
+// The markup of one card: from its data-card attribute to the next card.
+function card(name) {
+  const page = html();
+  const start = page.indexOf('data-card="' + name + '"');
+  assert.ok(start >= 0, "the card " + name + " is on the page");
+  const end = page.indexOf('<div class="dc" data-card="', start);
+  return page.slice(start, end > start ? end : undefined);
+}
+
+function phoneRules() {
+  const match = /@media \(max-width:900px\)\{([\s\S]*?)\n\}/.exec(css());
+  assert.ok(match, "style.css has the phone rules");
+  return match[1];
+}
+
+test("#connect: the plate's words, the page looks in every closed contract, and no freeze time", () => {
+  const connect = card("connect");
+  assert.ok(
+    connect.includes(
+      "The casino has closed. What you had in it at that moment is your final balance, sealed on chain. This page looks in every closed KunaiKash contract for your address. It stays yours, with no deadline. You claim it yourself, straight from the contract to your wallet: this page does not need our server."
+    )
+  );
+  assert.ok(!connect.includes("freezeText"));
+});
+
+test("#none: the plate's title and words, for every closed contract", () => {
+  const none = card("none");
+  assert.ok(none.includes(">This address has no final balance</span>"));
+  assert.ok(
+    none.includes(
+      "The page looked in every closed KunaiKash contract. Either this address had nothing in the casino when it closed, or its balance has already been withdrawn. Played with another address? Switch to it in Klever Wallet and connect again."
+    )
+  );
+  assert.ok(!none.includes("freezeText"));
+});
+
+test("#balance names its contract and holds the block of the other closed contracts, with the plate's row", () => {
+  const balance = card("balance");
+  assert.ok(balance.includes('<span class="wd-cap" style="color: #5fd39c;">Your final balance · <span data-text="cName"></span></span>'));
+  assert.ok(balance.includes('<div data-show="showOthers" hidden style="display: flex; flex-direction: column; gap: 8px; padding-top: 14px; border-top: 1px solid #2c3a7c;">'));
+  assert.ok(balance.includes('<span class="wd-cap">In the other closed contracts</span>'));
+  const row = /<template id="other-row">([\s\S]*?)<\/template>/.exec(html());
+  assert.ok(row && balance.includes(row[0]), "the row template sits in the block");
+  assert.ok(row[1].startsWith('<div class="wd-oc"><span style="display: flex; flex-direction: column; gap: 2px; min-width: 0;"><span data-o="name" style="font-size: 14px; font-weight: 700; color: #fff;"></span><span data-o="sub" style="font-size: 12.5px; color: #8b97c9;"></span></span>'));
+  assert.ok(row[1].includes('<button type="button" class="wd-sec" data-o="pick" style="flex: none; border-color: rgba(95,211,156,.6); color: #5fd39c;"></button>'));
+  assert.ok(row[1].includes('<span data-o="text" style="flex: none; font-size: 13px; color: #8b97c9;"></span>'));
+});
+
+test("the right column starts with the selector of closed contracts, and the contract panel names the selected one", () => {
+  const page = html();
+  const right = page.slice(page.indexOf("<!-- RIGHT"));
+  const selector = right.indexOf('<div class="wd-p" data-show="showTabs" hidden>');
+  const panel = right.indexOf('<span class="wd-cap">The contract · <span data-text="pName"></span></span>');
+  assert.ok(selector > 0 && panel > selector, "the selector comes first, then the contract panel");
+  assert.ok(right.includes('<span class="wd-cap">Closed contracts</span>'));
+  assert.ok(right.includes('<div role="tablist" aria-label="Closed contracts" id="tabs" style="display: flex; flex-direction: column; gap: 6px;"></div>'));
+  assert.ok(right.includes('<template id="tab-row"><button type="button" role="tab" class="wd-tab" aria-selected="false"><span data-t="name" style="font-weight: 700;"></span><span data-t="sub" style="font-size: 12.5px; opacity: .8;"></span></button></template>'));
+});
+
+test("style.css carries the plate's rules for the other contracts, the selector and the phone", () => {
+  const sheet = css();
+  assert.ok(sheet.includes(".wd-oc{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border-radius:14px;background:#0c1336;border:1px solid #1f2a63;min-height:48px}"));
+  // The plate writes the tab's look inline; the page keeps it in two rules with the same values.
+  assert.ok(sheet.includes(".wd-tab{display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:44px;padding:0 12px;border-radius:10px;font-size:13.5px;cursor:pointer;text-align:left;border:1px solid #1f2a63;background:#0c1336;color:#b3bdff}"));
+  assert.ok(sheet.includes('.wd-tab[aria-selected="true"]{border:1px solid #8ea2ff;background:#1a2563;color:#fff}'));
+  const phone = phoneRules();
+  for (const rule of [".wd-av{display:none!important}", ".wd-oc{flex-wrap:wrap}", ".wd-oc .wd-sec{flex:1 1 100%!important}"]) {
+    assert.ok(phone.includes(rule), "phone rule " + rule);
+  }
+});
+
+test("the avatar in the header carries wd-av, so a phone hides it", () => {
+  assert.match(html(), /<span data-show="showAddr" hidden [^>]*><span class="wd-av" data-text="avatar" /);
+});

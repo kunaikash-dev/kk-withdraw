@@ -195,12 +195,21 @@
     var keys = Object.keys(raw.contracts);
     if (keys.length === 0) throw configError("contracts is empty");
     var contracts = {};
+    var names = {};
     keys.forEach(function (key) {
       var where = "contracts." + key;
       var entry = raw.contracts[key];
       if (!entry || typeof entry !== "object") throw configError(where + " is not an object");
       if (!isAddress(key) || key !== key.toLowerCase()) throw configError(where + ": the key is not a Klever address");
       if (entry.contract !== key) throw configError(where + ": contract is not the same address as its key");
+      // The name and the month it closed are shown in the list of closed contracts.
+      var name = typeof entry.name === "string" ? entry.name.trim() : "";
+      if (!name || name.length > 40 || /[\u0000-\u001f\u007f]/.test(name)) throw configError(where + ": name is not 1 to 40 characters of text");
+      if (Object.prototype.hasOwnProperty.call(names, name)) throw configError(where + ": name " + name + " is used twice");
+      names[name] = true;
+      if (typeof entry.closed !== "string" || !/^\d{4}-(0[1-9]|1[0-2])$/.test(entry.closed)) {
+        throw configError(where + ": closed is not a year and a month (YYYY-MM)");
+      }
       if (typeof entry.network !== "string" || !networks[entry.network]) throw configError(where + ": network " + String(entry.network) + " is not in networks");
       var network = networks[entry.network];
       var token = entry.token && typeof entry.token === "object" ? entry.token : {};
@@ -219,6 +228,8 @@
         finalBalances = parseHttps(entry.finalBalances, where + ".finalBalances").href;
       }
       contracts[key] = {
+        name: name,
+        closed: entry.closed,
         network: entry.network,
         contract: key,
         token: { id: token.id, label: token.label },
@@ -231,7 +242,8 @@
       };
     });
     if (typeof raw["default"] !== "string" || !contracts[raw["default"]]) throw configError("default does not name an entry of contracts");
-    return { "default": raw["default"], networks: networks, contracts: contracts };
+    // order: the contracts in the order of the file, which is the order the page lists and looks in.
+    return { "default": raw["default"], networks: networks, contracts: contracts, order: keys };
   }
 
   function copyEntry(entry) {
@@ -262,6 +274,8 @@
     var network = config.networks[networkName];
     return {
       entry: {
+        name: shortContract(address),
+        closed: null,
         network: networkName,
         contract: address,
         token: { id: tokenId, label: tokenId.split("-")[0] },
@@ -275,6 +289,16 @@
       foreign: true,
       ignored: ignored
     };
+  }
+
+  // The contracts the page looks in, and the one selected at the start. Without a link: every contract of the
+  // config, in its order, the default one selected. A link to a contract of the config selects it. A link to a
+  // contract outside the config gives that contract alone, under the rules of selectEntry.
+  function selectContracts(config, search) {
+    var chosen = selectEntry(config, search);
+    if (chosen.foreign) return { list: [chosen.entry], selected: 0, foreign: true, ignored: chosen.ignored };
+    var list = config.order.map(function (key) { return copyEntry(config.contracts[key]); });
+    return { list: list, selected: config.order.indexOf(chosen.entry.contract), foreign: false, ignored: chosen.ignored };
   }
 
   // ---- the fee ----
@@ -490,6 +514,34 @@
     return precision;
   }
 
+  // The status of every contract, each at its own node, side by side. A failure is that contract's own
+  // ({ error }). A token whose precision is not in the config (a contract from the link) has it read from
+  // the API first, into its entry.
+  function readStatuses(fetchFn, contracts) {
+    return Promise.all(contracts.map(async function (contract) {
+      try {
+        if (contract.entry.precision === null) contract.entry.precision = await readPrecision(fetchFn, contract.entry);
+        return await readStatus(fetchFn, contract.entry);
+      } catch (error) {
+        return { error: messageOf(error) };
+      }
+    }));
+  }
+
+  // The address's final balance in every contract that has a sealed list (in its 24-hour check, or sealed),
+  // each at its own node, side by side. null for a contract without a list yet or whose status is not known.
+  function readFinals(fetchFn, contracts, address) {
+    return Promise.all(contracts.map(async function (contract) {
+      var phase = phaseOf(contract.status);
+      if (phase !== "veto" && phase !== "sealed") return null;
+      try {
+        return await readFinal(fetchFn, contract.entry, address);
+      } catch (error) {
+        return { error: messageOf(error) };
+      }
+    }));
+  }
+
   // ---- writing numbers and dates ----
 
   function formatUnits(units, precision) {
@@ -539,6 +591,12 @@
 
   function shortHash(hex) {
     return hex.slice(0, 6) + "…" + hex.slice(-6);
+  }
+
+  // The month a contract closed, from the config's YYYY-MM, as the list of closed contracts writes it.
+  function closedText(closed) {
+    var match = typeof closed === "string" ? /^(\d{4})-(\d{2})$/.exec(closed) : null;
+    return match ? "closed " + MONTHS[Number(match[2]) - 1] + " " + match[1] : "";
   }
 
   // ---- what the page shows ----
@@ -625,24 +683,95 @@
     return { nyHasClock: false, nyHasSite: false, siteHref: null };
   }
 
-  function viewModel(s) {
-    if (s.fatal || !s.entry) {
-      return {
-        state: "fatal", card: "unreadable", hasEntry: false, netChip: false, showConnect: false, showAddr: false,
-        badCap: "Cannot start", badTitle: "This page cannot open the contract", badLine: s.fatal || "No contract was chosen.", badRetry: false,
-        note: ""
-      };
+  function holds(final) {
+    return !!final && !final.error && final.known === true && final.claimed !== true && typeof final.amount === "bigint" && final.amount > 0n;
+  }
+
+  // A balance to claim now: the contract is sealed and the address holds a balance there that was not claimed.
+  function claimable(contract) {
+    return phaseOf(contract.status) === "sealed" && holds(contract.final);
+  }
+
+  function firstIndex(list, test) {
+    for (var i = 0; i < list.length; i++) if (test(list[i], i)) return i;
+    return -1;
+  }
+
+  // After connecting: the contract to select. A selected contract with a balance to claim stays selected
+  // (the link's choice); otherwise the first one, in the config's order, with a balance to claim; then the
+  // first whose balance waits for its 24-hour check; with no balance anywhere the selection stays.
+  function pickContract(contracts, selected) {
+    var current = contracts[selected];
+    if (current && claimable(current)) return selected;
+    var index = firstIndex(contracts, claimable);
+    if (index >= 0) return index;
+    if (current && holds(current.final)) return selected;
+    index = firstIndex(contracts, function (contract) { return holds(contract.final); });
+    return index >= 0 ? index : selected;
+  }
+
+  // The contract the big card shows. A claim on its way keeps the card on its contract. Otherwise it is the
+  // selected one, unless that one is sealed and holds nothing for the connected address: then the card goes
+  // to a contract with a balance, or to one still being read or that could not be read, so "Nothing to
+  // claim" is only said once every contract was read and none holds a balance.
+  function cardIndex(s) {
+    var list = s.contracts;
+    var selected = s.selected;
+    var flying = firstIndex(list, function (contract) {
+      return !!contract.claim && (contract.claim.phase === "approve" || contract.claim.phase === "waiting");
+    });
+    if (flying >= 0) return flying;
+    var current = list[selected];
+    if (!s.wallet || !s.wallet.address) return selected;
+    if (phaseOf(current.status) !== "sealed") return selected;
+    if (!current.final || current.final.error || holds(current.final)) return selected;
+    if (current.claim && current.claim.phase === "done") return selected;
+    var index = firstIndex(list, claimable);
+    if (index < 0) index = firstIndex(list, function (contract) { return holds(contract.final); });
+    if (index < 0) {
+      index = firstIndex(list, function (contract) {
+        var phase = phaseOf(contract.status);
+        return phase === "unknown" || ((phase === "veto" || phase === "sealed") && (!contract.final || !!contract.final.error));
+      });
     }
-    var entry = s.entry;
+    return index >= 0 ? index : selected;
+  }
+
+  // A row of "In the other closed contracts": a Withdraw button with the amount where the address holds a
+  // balance (it selects that contract); otherwise a line: nothing to claim, the state of a contract without a
+  // sealed list yet, or that it is still being read or could not be read.
+  function otherRow(contract, index) {
+    var entry = contract.entry;
+    var row = { index: index, name: entry.name, sub: closedText(entry.closed), can: false, label: "" };
+    var phase = phaseOf(contract.status);
+    if (holds(contract.final) && entry.precision !== null) {
+      row.can = true;
+      row.label = "Withdraw " + formatUnits(contract.final.amount, entry.precision) + " " + entry.token.label;
+    } else if (phase === "unknown") {
+      row.label = contract.status ? "Not readable" : "Reading";
+    } else if (phase === "open" || phase === "closing" || phase === "frozen") {
+      row.label = STATE_TEXT[phase][0];
+    } else if (!contract.final) {
+      row.label = "Reading";
+    } else if (contract.final.error) {
+      row.label = "Not readable";
+    } else {
+      row.label = "Nothing to claim";
+    }
+    return row;
+  }
+
+  // What the big card shows, for the contract it shows.
+  function cardModel(contract, s) {
+    var entry = contract.entry;
     var network = NETWORKS[entry.network];
-    var state = chooseState(s);
-    var phase = phaseOf(s.status);
-    var status = phase === "unknown" ? null : s.status;
+    var state = chooseState({ status: contract.status, wallet: s.wallet, claim: contract.claim, final: contract.final });
+    var phase = phaseOf(contract.status);
+    var status = phase === "unknown" ? null : contract.status;
     var precision = entry.precision;
     var label = entry.token.label;
     var address = s.wallet && s.wallet.address ? s.wallet.address : null;
-    var claim = s.claim || null;
-    var copied = s.copied || {};
+    var claim = contract.claim || null;
     var vm = {
       state: state,
       card: CARD_OF[state],
@@ -650,9 +779,6 @@
       netChip: !!network.chip,
       netChipLong: network.chip || "",
       netChipShort: network.chipShort || "",
-      netLong: network.long,
-      contract: entry.contract,
-      contractShort: shortContract(entry.contract),
       token: label,
       tokenId: entry.token.id,
       showAddr: !!address && state !== "nowallet",
@@ -660,29 +786,14 @@
       avatar: address ? address.slice(-2) : "",
       foreign: !!s.foreign,
       confirmed: !!s.confirmed,
-      note: s.note || "",
-      copyAddrText: copied.contract ? "Copied" : "Copy",
-      copyHashText: copied.hash ? "Copied" : "Copy"
+      note: s.note || ""
     };
     vm.showConnect = !vm.showAddr && state !== "nowallet";
 
-    var stateText = STATE_TEXT[phase];
-    if (stateText) {
-      vm.stateText = stateText[0];
-      vm.stateColor = stateText[1];
-    } else if (!s.status) {
-      vm.stateText = "Reading";
-      vm.stateColor = "#8b97c9";
-    } else {
-      vm.stateText = "Not readable";
-      vm.stateColor = "#ff6b8a";
-    }
-
     var freezeText = status && status.freezeAt > 0n ? formatUtc(Number(status.freezeAt) * 1000) : "";
-    vm.freezeText = freezeText;
     vm.sealText = status && status.vetoEnds > 0n ? formatUtc((Number(status.vetoEnds) - VETO_WINDOW_SECONDS) * 1000) : "";
 
-    var amount = claim && typeof claim.amount === "bigint" ? claim.amount : (s.final && !s.final.error ? s.final.amount : null);
+    var amount = claim && typeof claim.amount === "bigint" ? claim.amount : (contract.final && !contract.final.error ? contract.final.amount : null);
     var amountText = amount !== null && precision !== null ? formatUnits(amount, precision) : "";
     vm.amount = amountText;
     vm.claimLabel = "Withdraw " + amountText + " " + label;
@@ -709,28 +820,88 @@
     vm.untouched = amountText + " " + label;
 
     var reason = "";
-    if (s.status && s.status.error) reason = s.status.error;
-    else if (s.status && phase === "unknown") reason = "The contract reports state " + String(s.status.state) + ", which this page does not know.";
-    else if (s.final && s.final.error) reason = s.final.error;
+    if (contract.status && contract.status.error) reason = contract.status.error;
+    else if (contract.status && phase === "unknown") reason = "The contract reports state " + String(contract.status.state) + ", which this page does not know.";
+    else if (contract.final && contract.final.error) reason = contract.final.error;
     vm.badCap = "Not readable";
     vm.badTitle = "This page cannot read the contract";
     vm.badLine = reason ? "The public node gave no usable answer: " + reason : "";
     vm.badRetry = true;
+    return vm;
+  }
 
+  // What the two panels of the right column show, for the selected contract.
+  function panelModel(vm, contract, s) {
+    var entry = contract.entry;
+    var phase = phaseOf(contract.status);
+    var precision = entry.precision;
+    var label = entry.token.label;
+    var copied = s.copied || {};
+    vm.pName = entry.name;
+    vm.contract = entry.contract;
+    vm.contractShort = shortContract(entry.contract);
+    vm.pToken = label;
+    vm.pTokenId = entry.token.id;
+    vm.netLong = NETWORKS[entry.network].long;
+    vm.copyAddrText = copied.contract ? "Copied" : "Copy";
+    vm.copyHashText = copied.hash ? "Copied" : "Copy";
+
+    var stateText = STATE_TEXT[phase];
+    if (stateText) {
+      vm.stateText = stateText[0];
+      vm.stateColor = stateText[1];
+    } else if (!contract.status) {
+      vm.stateText = "Reading";
+      vm.stateColor = "#8b97c9";
+    } else {
+      vm.stateText = "Not readable";
+      vm.stateColor = "#ff6b8a";
+    }
+
+    var sealed = contract.sealed;
     var listPhase = phase === "veto" || phase === "sealed";
     vm.listNotYet = phase === "open" || phase === "closing" || phase === "frozen";
-    vm.listShown = !!(listPhase && s.sealed && !s.sealed.error && precision !== null);
+    vm.listShown = !!(listPhase && sealed && !sealed.error && precision !== null);
     vm.listNote = "";
-    if (listPhase && s.sealed && s.sealed.error) vm.listNote = "The sealed list could not be read: " + s.sealed.error;
-    else if (listPhase && !s.sealed) vm.listNote = "Reading the sealed list.";
+    if (listPhase && sealed && sealed.error) vm.listNote = "The sealed list could not be read: " + sealed.error;
+    else if (listPhase && !sealed) vm.listNote = "Reading the sealed list.";
     if (vm.listShown) {
-      vm.sealCount = formatUnits(s.sealed.count, 0);
-      vm.sealTotalText = formatUnits(s.sealed.total, precision) + " " + label;
-      vm.sealOpenText = formatUnits(s.sealed.still, precision) + " " + label;
-      vm.hash = s.sealed.hash;
-      vm.hashShort = shortHash(s.sealed.hash);
+      vm.sealCount = formatUnits(sealed.count, 0);
+      vm.sealTotalText = formatUnits(sealed.total, precision) + " " + label;
+      vm.sealOpenText = formatUnits(sealed.still, precision) + " " + label;
+      vm.hash = sealed.hash;
+      vm.hashShort = shortHash(sealed.hash);
     }
     vm.finalBalancesHref = entry.finalBalances || null;
+  }
+
+  // The page's model: { fatal, contracts: [{ entry, status, sealed, final, claim }], selected, foreign,
+  // confirmed, wallet, note, copied, now }. The big card shows the contract of cardIndex; the right column's
+  // panels show the selected one; the selector and the other-contracts block need two contracts or more.
+  function viewModel(s) {
+    var list = Array.isArray(s.contracts) ? s.contracts : [];
+    if (s.fatal || list.length === 0) {
+      return {
+        state: "fatal", card: "unreadable", hasEntry: false, netChip: false, showConnect: false, showAddr: false,
+        badCap: "Cannot start", badTitle: "This page cannot open the contract", badLine: s.fatal || "No contract was chosen.", badRetry: false,
+        note: "", showTabs: false, tabs: [], showOthers: false, others: []
+      };
+    }
+    var selected = Number.isInteger(s.selected) && s.selected >= 0 && s.selected < list.length ? s.selected : 0;
+    var index = cardIndex({ contracts: list, selected: selected, wallet: s.wallet });
+    var vm = cardModel(list[index], s);
+    vm.cardIndex = index;
+    vm.selected = selected;
+    vm.cName = list[index].entry.name;
+    panelModel(vm, list[selected], s);
+    var several = list.length > 1;
+    if (several) vm.badCap += " · " + vm.cName;
+    vm.showTabs = several;
+    vm.tabs = several ? list.map(function (contract, i) {
+      return { index: i, name: contract.entry.name, sub: closedText(contract.entry.closed), on: i === selected };
+    }) : [];
+    vm.others = several ? list.map(otherRow).filter(function (row) { return row.index !== index; }) : [];
+    vm.showOthers = vm.card === "balance" && vm.others.length > 0;
     return vm;
   }
 
@@ -751,6 +922,7 @@
     isTokenId: isTokenId,
     validateConfig: validateConfig,
     selectEntry: selectEntry,
+    selectContracts: selectContracts,
     klvNeeded: klvNeeded,
     playFeeUnits: playFeeUnits,
     claimFeeDecision: claimFeeDecision,
@@ -765,14 +937,20 @@
     readSealedList: readSealedList,
     readTransaction: readTransaction,
     readPrecision: readPrecision,
+    readStatuses: readStatuses,
+    readFinals: readFinals,
     formatUnits: formatUnits,
     formatUtc: formatUtc,
     formatLeft: formatLeft,
     shortPlayer: shortPlayer,
     shortContract: shortContract,
     shortHash: shortHash,
+    closedText: closedText,
     phaseOf: phaseOf,
     chooseState: chooseState,
+    holds: holds,
+    pickContract: pickContract,
+    cardIndex: cardIndex,
     viewModel: viewModel
   };
 });

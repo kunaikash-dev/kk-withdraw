@@ -27,6 +27,7 @@ button,a{font:inherit}
 .wd-how{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 .wd-hs{display:flex;gap:12px;align-items:flex-start;padding:16px;border-radius:16px;background:#0c1336;border:1px solid #1f2a63}
 .wd-hn{flex:none;display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:#1a2563;color:#b3bdff;font-weight:800;font-size:13px}
+.wd-oc{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border-radius:14px;background:#0c1336;border:1px solid #1f2a63;min-height:48px}
 .wd-steps{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px;font-size:13px;line-height:1.5;color:#b9c1e6}
 @keyframes wd-spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion: reduce){*{animation-duration:.01s!important}}
@@ -37,6 +38,9 @@ button,a{font:inherit}
   .wd-p{padding:16px}
   .wd-name{display:none!important}
   .wd-netl{display:none}
+  .wd-av{display:none!important}
+  .wd-oc{flex-wrap:wrap}
+  .wd-oc .wd-sec{flex:1 1 100%!important}
   .wd-nets{display:inline}
   .wd-how{grid-template-columns:minmax(0,1fr);gap:8px}
   .wd-hs{padding:12px 14px}
@@ -50,3 +54,6 @@ button,a{font:inherit}
 .wd-main[disabled],.wd-sec[disabled]{opacity:.45;cursor:default}
 .wd-tick{display:flex;align-items:center;gap:12px;min-height:44px;font-size:13.5px;line-height:1.45;color:#fff;cursor:pointer}
 .wd-tick input{flex:none;width:20px;height:20px;margin:0;accent-color:#fbbf24}
+/* The selector of closed contracts: the plate writes these values inline on each tab. */
+.wd-tab{display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:44px;padding:0 12px;border-radius:10px;font-size:13.5px;cursor:pointer;text-align:left;border:1px solid #1f2a63;background:#0c1336;color:#b3bdff}
+.wd-tab[aria-selected="true"]{border:1px solid #8ea2ff;background:#1a2563;color:#fff}

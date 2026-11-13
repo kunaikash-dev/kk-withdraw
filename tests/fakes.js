@@ -28,6 +28,8 @@ function goodRaw() {
     },
     contracts: {
       [CONTRACT]: {
+        name: "Testnet 1",
+        closed: "2026-11",
         network: "testnet",
         contract: CONTRACT,
         token: { id: TOKEN, label: "TKUNAI" },
