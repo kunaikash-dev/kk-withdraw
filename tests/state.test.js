@@ -231,6 +231,71 @@ test("#error and #failed: the plate's words, the untouched balance, and the butt
   assert.equal(vm.errDetail, undefined);
 });
 
+test("a claim that did not go through says why on the line under the plate's card", () => {
+  let vm = vmOf(connected(OWED, { phase: "cancelled", amount: 120000000n, reason: "User rejected" }));
+  assert.equal(vm.errTitle, "You did not approve it");
+  assert.equal(vm.note, "User rejected");
+  vm = vmOf(connected(OWED, { phase: "failed", amount: 120000000n, reason: core.FEE_SHORT }));
+  assert.equal(vm.errTitle, "The network did not take it");
+  assert.equal(vm.note, core.FEE_SHORT);
+  vm = vmOf(connected(OWED, { phase: "failed", amount: 120000000n, reason: "Klever Wallet is locked" }));
+  assert.equal(vm.note, "Klever Wallet is locked");
+  assert.equal(vm.errDetail, undefined);
+});
+
+test("a note of the page itself comes before a claim's reason", () => {
+  const vm = vmOf(Object.assign(connected(OWED, { phase: "failed", amount: 120000000n, reason: core.FEE_SHORT }), { note: core.MOVED }));
+  assert.equal(vm.note, core.MOVED);
+});
+
+test("#pending after two minutes: not confirmed yet, the transaction on KleverScan, and no second claim", () => {
+  const input = connected(OWED, { phase: "unconfirmed", amount: 120000000n, hash: f.TX_HASH });
+  assert.equal(state(input), "pending");
+  const vm = vmOf(input);
+  assert.equal(vm.card, "pending");
+  assert.equal(vm.pendingTitle, "Not confirmed yet");
+  assert.equal(vm.pendingLine, core.NOT_CONFIRMED);
+  assert.equal(vm.pendingLink, true);
+  assert.equal(vm.explorerHref, "https://testnet.kleverscan.org/transaction/" + f.TX_HASH);
+  assert.equal(vmOf(connected(OWED, { phase: "waiting", amount: 120000000n, hash: f.TX_HASH })).pendingLink, false);
+  for (const phase of ["approve", "waiting", "unconfirmed"]) assert.equal(core.onItsWay({ phase }), true, phase);
+  for (const claim of [null, { phase: "failed" }, { phase: "cancelled" }, { phase: "done" }]) assert.equal(core.onItsWay(claim), false);
+});
+
+test("#open and #closing while the contract is paused: withdrawals are paused, and no link to the casino site", () => {
+  let vm = vmOf(base({ status: Object.assign({}, OPEN, { paused: true }), sealed: null }));
+  assert.equal(vm.card, "notyet");
+  assert.equal(vm.nyTitle, "Withdrawals are paused");
+  assert.equal(vm.nyHasSite, false);
+  assert.equal(vm.siteHref, null);
+  assert.equal(vm.stateText, "Paused");
+  vm = vmOf(base({ status: Object.assign({}, CLOSING, { paused: true }), sealed: null, now: Date.UTC(2030, 10, 21, 8, 47) }));
+  assert.equal(vm.nyTitle, "Withdrawals are paused");
+  assert.equal(vm.nyHasSite, false);
+  assert.equal(vm.nyHasClock, true);
+  assert.equal(vm.nyClock, "2 d 07:13:00");
+  assert.equal(vm.stateText, "Closing, paused");
+  vm = vmOf(Object.assign(connected(OWED), { status: Object.assign({}, SEALED, { paused: true }) }));
+  assert.equal(vm.card, "balance", "a pause does not stop a claim on a sealed contract");
+});
+
+test("a contract outside the list: the warning shows its whole address in groups of four", () => {
+  const vm = vmOf(Object.assign(connected(OWED), { foreign: true }));
+  assert.equal(vm.contractGrouped, "klv1 qqqq qqqq qqqq qpgq vrhh kpc9 6mpy e67e n23u ffa3 w8dx k64r hhnq myac u7");
+  assert.equal(vm.contractGrouped.replace(/ /g, ""), f.CONTRACT);
+});
+
+test("the live region says one sentence per card, and never the countdown", () => {
+  const early = vmOf(base({ status: VETO, sealed: LIST, now: Date.UTC(2030, 10, 24, 19, 12) }));
+  const later = vmOf(base({ status: VETO, sealed: LIST, now: Date.UTC(2030, 10, 24, 19, 13) }));
+  assert.notEqual(early.nyClock, later.nyClock);
+  assert.equal(early.announce, "Claims open on 25 Nov 2030, 18:30 UTC");
+  assert.equal(later.announce, early.announce);
+  assert.equal(vmOf(connected(OWED)).announce, "Your final balance is 120.000000 TKUNAI");
+  assert.equal(vmOf(base()).announce, "Withdraw your final balance");
+  assert.equal(vmOf({ fatal: "contracts.json: the file is not an object", entry: null }).announce, "This page cannot open the contract");
+});
+
 test("the sealed list: players, total, still to claim and the hash, from the contract's views", () => {
   const vm = vmOf(base());
   assert.equal(vm.listShown, true);

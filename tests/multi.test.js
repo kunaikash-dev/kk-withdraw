@@ -78,9 +78,11 @@ test("the config lists every closed contract in its file order, each with its na
   assert.equal(core.closedText("2030-11"), "closed Nov 2030");
   assert.equal(core.closedText("2031-08"), "closed Aug 2031");
   const real = core.validateConfig(f.realConfig());
-  assert.deepEqual(real.order, [f.CONTRACT]);
-  assert.equal(typeof real.contracts[f.CONTRACT].name, "string");
-  assert.match(real.contracts[f.CONTRACT].closed, /^\d{4}-\d{2}$/);
+  assert.equal(real.order[0], f.CONTRACT, "the first entry stays the contract of the first close");
+  for (const key of real.order) {
+    assert.equal(typeof real.contracts[key].name, "string");
+    assert.match(real.contracts[key].closed, /^\d{4}-\d{2}$/);
+  }
 });
 
 test("a contract without a name, with a name another contract has, or without a close month is refused", () => {
@@ -303,4 +305,7 @@ test("a claim on its way keeps the card on its contract, whatever is selected", 
   assert.equal(vm.card, "pending");
   assert.equal(vm.pendingAmount, "120.000000 TKUNAI → " + vm.addrShort);
   assert.equal(vm.pName, "Testnet 2");
+  const later = core.viewModel(three({ finals: [owed(120000000), owed(35500000), NOTHING], claims: [{ phase: "unconfirmed", amount: 120000000n, hash: f.TX_HASH }], selected: 1 }));
+  assert.equal(later.cardIndex, 0, "a claim not confirmed yet keeps the card on its contract");
+  assert.equal(later.pendingTitle, "Not confirmed yet");
 });

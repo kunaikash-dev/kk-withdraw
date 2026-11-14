@@ -12,6 +12,8 @@
 <div class="wd-root" style="min-height: 100vh; font-family: 'IBM Plex Sans', system-ui, sans-serif; color: #dcd9ed; background: #0a0f2e;">
 
   <!-- No casino server: this page talks only to the Klever Wallet extension and a public node. The contract, token and network come from contracts.json, or from the link. -->
+  <!-- what a screen reader hears: one sentence when the card changes, never the countdown -->
+  <output id="announce" class="wd-sr" aria-live="polite"></output>
   <div class="wd-bar">
     <span style="display: flex; align-items: center; gap: 10px; flex: none; margin-right: 6px;"><svg width="32" height="32" viewBox="0 0 100 100" aria-hidden="true" style="flex: none;"><rect x="8" y="8" width="84" height="84" rx="20" fill="#e544b9"></rect><g fill="#11083b"><circle cx="50" cy="32" r="6.4"></circle><circle cx="38" cy="50" r="6.4"></circle><circle cx="62" cy="50" r="6.4"></circle><circle cx="26" cy="68" r="6.4"></circle><circle cx="50" cy="68" r="6.4"></circle><circle cx="74" cy="68" r="6.4"></circle></g></svg><span class="display wd-name" style="font-size: 18px; color: #fff;">KunaiKash</span><span style="display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border-radius: 8px; background: #1a2563; color: #b3bdff; font-size: 13px; font-weight: 700;">Withdraw</span></span>
     <div style="flex-grow: 1;"></div>
@@ -27,11 +29,12 @@
     <!-- a contract that came from the link and is not in contracts.json -->
     <div class="wd-p" data-show="foreign" hidden style="border-color: #fbbf24;">
       <span class="wd-cap" style="color: #fbbf24;">Not in this page's list</span>
-      <span style="font-size: 13.5px; line-height: 1.5; color: #b9c1e6;">This contract comes from the link, not from this page's list. A claim calls a contract this page does not know, and the fee is paid from your wallet. Compare the contract address on this page with the one the casino published before you go on.</span>
+      <span style="font-size: 13.5px; line-height: 1.5; color: #b9c1e6;">This contract comes from the link, not from this page's list. A claim calls a contract this page does not know, and the fee is paid from your wallet. Compare its whole address, character by character, with the one the casino published before you go on:</span>
+      <span class="num" data-text="contractGrouped" style="font-size: 13.5px; line-height: 1.6; color: #fff; overflow-wrap: anywhere;"></span>
       <label class="wd-tick" for="foreign-ok"><input type="checkbox" id="foreign-ok"><span>I compared the address with the one the casino published.</span></label>
     </div>
 
-    <div class="wd-card" aria-live="polite">
+    <div class="wd-card">
 
       <!-- reading the contract (before the first answer of the node) -->
       <div class="dc" data-card="loading">
@@ -79,6 +82,7 @@
         <span style="display: flex; align-items: center; gap: 14px;"><span aria-hidden="true" style="flex: none; width: 34px; height: 34px; border-radius: 50%; border: 3px solid #2c3a7c; border-top-color: #8ea2ff; animation: wd-spin .9s linear infinite;"></span><span class="display wd-title" data-text="pendingTitle" style="font-size: 24px; color: #fff; line-height: 1.15;"></span></span>
         <span data-text="pendingLine" style="font-size: 14px; line-height: 1.55; color: #b9c1e6;"></span>
         <span class="num" data-text="pendingAmount" style="font-size: 14px; color: #fff;"></span>
+        <a class="wd-sec" data-show="pendingLink" data-href="explorerHref" hidden target="_blank" rel="noopener">View on KleverScan</a>
       </div>
 
       <!-- claimed -->

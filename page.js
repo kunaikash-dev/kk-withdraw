@@ -6,6 +6,25 @@
   "use strict";
 
   var K = window.KKWithdraw;
+
+  // Inside another page's frame, a page laid over this one could steer its clicks, so it does not run there: it says
+  // so, and links to itself to be opened in a tab of its own.
+  if (K.isFramed(window)) {
+    var refusal = document.createElement("p");
+    refusal.textContent = K.FRAMED + " ";
+    var own = document.createElement("a");
+    own.href = window.location.href;
+    own.target = "_blank";
+    own.rel = "noopener";
+    own.textContent = "Open it in a new tab";
+    refusal.appendChild(own);
+    document.body.textContent = "";
+    document.body.appendChild(refusal);
+    return;
+  }
+
+  var FETCH_TIMEOUT_MS = 15000;
+  var TX_RECHECK_MS = 30000;
   var WALLET_WAIT_MS = 2000;
   var WALLET_POLL_MS = 100;
   var TX_POLL_MS = 2500;
@@ -29,9 +48,10 @@
   var reading = null;
   var drawn = {};
 
-  function fetchFn(url, init) {
+  // Every request, to contracts.json, the node or the API, gives up after FETCH_TIMEOUT_MS.
+  var fetchFn = K.timedFetch(function (url, init) {
     return window.fetch(url, init);
-  }
+  }, FETCH_TIMEOUT_MS);
 
   function messageOf(error) {
     return error && error.message ? error.message : String(error);
@@ -126,6 +146,9 @@
     if (stateText) stateText.style.color = vm.stateColor || "";
     var tick = document.getElementById("foreign-ok");
     if (tick) tick.checked = !!model.confirmed;
+    // The live region speaks one sentence when the card changes, never the countdown.
+    var live = document.getElementById("announce");
+    if (live && live.textContent !== (vm.announce || "")) live.textContent = vm.announce || "";
   }
 
   // ---- reading the contracts ----
@@ -293,9 +316,7 @@
   // ---- the claim ----
 
   function claimOnItsWay() {
-    return model.contracts.some(function (contract) {
-      return !!contract.claim && (contract.claim.phase === "approve" || contract.claim.phase === "waiting");
-    });
+    return model.contracts.some(function (contract) { return K.onItsWay(contract.claim); });
   }
 
   async function settle(contract, hash, amount, at) {
@@ -309,34 +330,61 @@
     render();
   }
 
-  async function follow(contract, hash, amount) {
-    for (var waited = 0; waited < TX_WAIT_MS; waited += TX_POLL_MS) {
-      await sleep(TX_POLL_MS);
-      var record;
-      try {
-        record = await K.readTransaction(fetchFn, contract.entry, hash);
-      } catch (error) {
-        record = { status: "pending" };
-      }
-      if (record.status === "success") {
-        await settle(contract, hash, amount, record.at || Date.now());
-        return;
-      }
-      if (record.status === "failed") {
-        contract.claim = { phase: "failed", amount: amount, hash: hash, reason: record.reason };
-        await readFinalOf(contract);
-        render();
-        return;
-      }
+  // One look at the transaction. True once the network decided it: settled as done, or failed with its reason.
+  async function decided(contract, hash, amount) {
+    var record;
+    try {
+      record = await K.readTransaction(fetchFn, contract.entry, hash);
+    } catch (error) {
+      record = { status: "pending" };
     }
-    // No answer in time: the balance itself says whether the claim went through.
+    if (record.status === "success") {
+      await settle(contract, hash, amount, record.at || Date.now());
+      return true;
+    }
+    if (record.status === "failed") {
+      contract.claim = { phase: "failed", amount: amount, hash: hash, reason: record.reason };
+      await readFinalOf(contract);
+      render();
+      return true;
+    }
+    return false;
+  }
+
+  // Follows a sent claim for TX_WAIT_MS by the clock. Without a verdict by then, and with finalOf not reading claimed
+  // either, the claim is not confirmed yet: the page links the transaction, offers no Try again, and looks again every
+  // TX_RECHECK_MS until the network or the contract decides. A claim replaced meanwhile (another address connected)
+  // is no longer followed.
+  async function follow(contract, hash, amount) {
+    var sent = contract.claim;
+    var started = Date.now();
+    while (Date.now() - started < TX_WAIT_MS) {
+      await sleep(TX_POLL_MS);
+      if (contract.claim !== sent) return;
+      if (await decided(contract, hash, amount)) return;
+    }
+    if (contract.claim !== sent) return;
     await readFinalOf(contract);
+    if (contract.claim !== sent) return;
     if (contract.final && contract.final.claimed) {
       await settle(contract, hash, amount, Date.now());
       return;
     }
-    contract.claim = { phase: "failed", amount: amount, hash: hash, reason: K.NOT_CONFIRMED };
+    var unconfirmed = { phase: "unconfirmed", amount: amount, hash: hash };
+    contract.claim = unconfirmed;
     render();
+    for (;;) {
+      await sleep(TX_RECHECK_MS);
+      if (contract.claim !== unconfirmed) return;
+      if (await decided(contract, hash, amount)) return;
+      await readFinalOf(contract);
+      if (contract.claim !== unconfirmed) return;
+      if (contract.final && contract.final.claimed) {
+        await settle(contract, hash, amount, Date.now());
+        return;
+      }
+      render();
+    }
   }
 
   // The claim of the contract the big card shows.

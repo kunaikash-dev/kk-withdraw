@@ -33,7 +33,8 @@
   var MOVED = "The wallet address changed. Check the final balance of this address, then withdraw again.";
   var NO_WALLET = "The Klever Wallet extension is not on this page.";
   var NO_HASH = "The wallet sent the transaction but gave no transaction hash back.";
-  var NOT_CONFIRMED = "The network has not confirmed the transaction yet. Look it up on KleverScan before you try again.";
+  var NOT_CONFIRMED = "Sent, but the network has not confirmed it within two minutes. This page keeps checking the contract; you can follow the transaction on KleverScan.";
+  var FRAMED = "This page does not run inside another page. Open it in a browser tab of its own.";
   var HOLDS_NONE = /does not have asset with id/;
 
   var NETWORKS = {
@@ -146,6 +147,33 @@
 
   function messageOf(error) {
     return error && error.message ? error.message : String(error);
+  }
+
+  // ---- requests and frames ----
+
+  // A fetch that gives up after ms milliseconds: a node or API that takes a request and never answers becomes an
+  // error the page can show, with Try again, instead of a page that waits for ever.
+  function timedFetch(fetchFn, ms) {
+    return function (url, init) {
+      var controller = new AbortController();
+      var timer = setTimeout(function () {
+        controller.abort(new Error("no answer within " + ms / 1000 + " seconds"));
+      }, ms);
+      var options = Object.assign({}, init || {}, { signal: controller.signal });
+      return Promise.resolve()
+        .then(function () { return fetchFn(url, options); })
+        .finally(function () { clearTimeout(timer); });
+    };
+  }
+
+  // Whether the page runs inside a frame of another page, where a page laid over it could steer the clicks. A top
+  // that cannot be compared counts as a frame.
+  function isFramed(win) {
+    try {
+      return win.top !== win.self;
+    } catch (error) {
+      return true;
+    }
   }
 
   // ---- the config and the link ----
@@ -268,8 +296,15 @@
       throw new Error("This contract is not in this page's list. A link to it must also name its token and its network (token= and network=).");
     }
     if (!isTokenId(tokenId)) throw new Error("The token in the link is not a token id.");
-    if (!Object.prototype.hasOwnProperty.call(config.networks, networkName)) {
-      throw new Error("The network in the link is not one this page knows (" + Object.keys(config.networks).join(" or ") + ").");
+    // Only a network one of the listed contracts uses: a link cannot bring in a contract on a network the casino does
+    // not run on, such as mainnet before a mainnet contract is listed.
+    var used = [];
+    config.order.forEach(function (key) {
+      var name = config.contracts[key].network;
+      if (used.indexOf(name) < 0) used.push(name);
+    });
+    if (used.indexOf(networkName) < 0) {
+      throw new Error("The network in the link is not one this page's contracts use (" + used.join(" or ") + ").");
     }
     var network = config.networks[networkName];
     return {
@@ -593,6 +628,12 @@
     return hex.slice(0, 6) + "…" + hex.slice(-6);
   }
 
+  // A whole address in groups of four characters, so a player can compare it, character by character, with the
+  // address the casino published.
+  function groupedAddress(address) {
+    return String(address).replace(/(.{4})(?=.)/g, "$1 ");
+  }
+
   // The month a contract closed, from the config's YYYY-MM, as the list of closed contracts writes it.
   function closedText(closed) {
     var match = typeof closed === "string" ? /^(\d{4})-(\d{2})$/.exec(closed) : null;
@@ -610,6 +651,12 @@
     return "unknown";
   }
 
+  // A claim that has not ended yet: approving in the wallet, waiting for the network, or sent and not confirmed
+  // yet. While one is on its way the page shows it and offers no second claim.
+  function onItsWay(claim) {
+    return !!claim && (claim.phase === "approve" || claim.phase === "waiting" || claim.phase === "unconfirmed");
+  }
+
   // The state of the page, one of: loading, unreadable, open, closing, frozen, veto,
   // nowallet, connect, balance, pending, done, none, error (cancelled) and failed.
   function chooseState(s) {
@@ -620,7 +667,7 @@
     if (wallet.asked && wallet.present === false) return "nowallet";
     if (phase !== "sealed") return phase;
     var claim = s.claim;
-    if (claim && (claim.phase === "approve" || claim.phase === "waiting")) return "pending";
+    if (onItsWay(claim)) return "pending";
     if (claim && claim.phase === "done") return "done";
     if (wallet.present === false) return "nowallet";
     if (!wallet.address) return "connect";
@@ -650,6 +697,23 @@
 
   function notYet(phase, status, now, freezeText, entry) {
     var site = entry.site ? entry.site + "/withdraw" : null;
+    // A pause stops the contract's withdrawals, so a paused casino's site cannot pay out: no link to it.
+    var paused = !!status && status.paused === true;
+    if (phase === "open" && paused) {
+      return {
+        nyCap: "KunaiKash is paused", nyTitle: "Withdrawals are paused",
+        nyLine: "The casino's contract is paused, so its site cannot pay out right now. Your balance stays where it is: withdraw on the casino site once the pause is lifted.",
+        nyHasClock: false, nyClockLabel: "", nyClock: "", nyHasSite: false, siteHref: null
+      };
+    }
+    if (phase === "closing" && paused) {
+      return {
+        nyCap: "KunaiKash is closing", nyTitle: "Withdrawals are paused",
+        nyLine: "The casino's contract is paused, so its site cannot pay out right now; if the pause is lifted before " + freezeText + ", it pays out again until then. Whatever is in the casino at that moment becomes your final balance; after it is sealed on chain you claim it here.",
+        nyHasClock: true, nyClockLabel: "Final balances are set in", nyClock: formatLeft(Number(status.freezeAt) * 1000 - now),
+        nyHasSite: false, siteHref: null
+      };
+    }
     if (phase === "open") {
       return {
         nyCap: "KunaiKash is open", nyTitle: "Withdraw on the casino site",
@@ -681,6 +745,15 @@
       };
     }
     return { nyHasClock: false, nyHasSite: false, siteHref: null };
+  }
+
+  // The contract's state as the panel and the list of closed contracts write it, with a pause before the close.
+  function stateTextOf(contract) {
+    var phase = phaseOf(contract.status);
+    var paused = !!contract.status && contract.status.paused === true;
+    if (paused && phase === "open") return ["Paused", "#fbbf24"];
+    if (paused && phase === "closing") return ["Closing, paused", "#fbbf24"];
+    return STATE_TEXT[phase] || null;
   }
 
   function holds(final) {
@@ -717,9 +790,7 @@
   function cardIndex(s) {
     var list = s.contracts;
     var selected = s.selected;
-    var flying = firstIndex(list, function (contract) {
-      return !!contract.claim && (contract.claim.phase === "approve" || contract.claim.phase === "waiting");
-    });
+    var flying = firstIndex(list, function (contract) { return onItsWay(contract.claim); });
     if (flying >= 0) return flying;
     var current = list[selected];
     if (!s.wallet || !s.wallet.address) return selected;
@@ -750,7 +821,7 @@
     } else if (phase === "unknown") {
       row.label = contract.status ? "Not readable" : "Reading";
     } else if (phase === "open" || phase === "closing" || phase === "frozen") {
-      row.label = STATE_TEXT[phase][0];
+      row.label = stateTextOf(contract)[0];
     } else if (!contract.final) {
       row.label = "Reading";
     } else if (contract.final.error) {
@@ -800,14 +871,19 @@
     vm.claimDisabled = !!s.foreign && !s.confirmed;
 
     var waiting = !!claim && claim.phase === "waiting";
-    vm.pendingTitle = waiting ? "Waiting for the network" : "Approve it in Klever Wallet";
-    vm.pendingLine = waiting ? "Sent. It usually takes a few seconds; keep this page open." : "Your wallet shows a call to claimFinal on the contract. Check it and approve.";
+    var unconfirmed = !!claim && claim.phase === "unconfirmed";
+    vm.pendingTitle = unconfirmed ? "Not confirmed yet" : waiting ? "Waiting for the network" : "Approve it in Klever Wallet";
+    vm.pendingLine = unconfirmed
+      ? NOT_CONFIRMED
+      : waiting ? "Sent. It usually takes a few seconds; keep this page open." : "Your wallet shows a call to claimFinal on the contract. Check it and approve.";
     vm.pendingAmount = amountText + " " + label + " → " + vm.addrShort;
 
     vm.doneTitle = amountText + " " + label + " is in your wallet";
     vm.txShort = claim && claim.hash ? shortHash(claim.hash) : "";
     vm.doneText = claim && claim.at ? formatUtc(claim.at) : "";
     vm.explorerHref = claim && claim.hash ? entry.explorer + "/transaction/" + claim.hash : null;
+    // A claim sent but not confirmed within two minutes links its transaction and offers no Try again.
+    vm.pendingLink = unconfirmed && !!vm.explorerHref;
 
     var ny = notYet(phase, status, s.now, freezeText, entry);
     Object.keys(ny).forEach(function (key) { vm[key] = ny[key]; });
@@ -818,6 +894,8 @@
       ? "The transaction did not go through, for example because the wallet had too little KLV for the fee. Add a little KLV and try again."
       : "The withdrawal was cancelled in Klever Wallet. Nothing was sent.";
     vm.untouched = amountText + " " + label;
+    // Why a claim did not go through, on the line under the plate's card. A note of the page itself comes first.
+    if (!vm.note && (state === "failed" || state === "error") && claim && typeof claim.reason === "string") vm.note = claim.reason;
 
     var reason = "";
     if (contract.status && contract.status.error) reason = contract.status.error;
@@ -840,13 +918,14 @@
     vm.pName = entry.name;
     vm.contract = entry.contract;
     vm.contractShort = shortContract(entry.contract);
+    vm.contractGrouped = groupedAddress(entry.contract);
     vm.pToken = label;
     vm.pTokenId = entry.token.id;
     vm.netLong = NETWORKS[entry.network].long;
     vm.copyAddrText = copied.contract ? "Copied" : "Copy";
     vm.copyHashText = copied.hash ? "Copied" : "Copy";
 
-    var stateText = STATE_TEXT[phase];
+    var stateText = stateTextOf(contract);
     if (stateText) {
       vm.stateText = stateText[0];
       vm.stateColor = stateText[1];
@@ -875,6 +954,23 @@
     vm.finalBalancesHref = entry.finalBalances || null;
   }
 
+  // One sentence per card for the screen reader's live region. It never carries the countdown, so the region speaks
+  // when the card changes, not every second.
+  function announceOf(vm) {
+    switch (vm.card) {
+      case "loading": return "Reading the contract";
+      case "notyet": return vm.nyTitle || "";
+      case "nowallet": return "Klever Wallet not found";
+      case "connect": return "Withdraw your final balance";
+      case "balance": return "Your final balance is " + vm.amount + " " + vm.token;
+      case "pending": return vm.pendingTitle;
+      case "done": return vm.doneTitle;
+      case "none": return "This address has no final balance";
+      case "error": return vm.errTitle;
+      default: return vm.badTitle || "";
+    }
+  }
+
   // The page's model: { fatal, contracts: [{ entry, status, sealed, final, claim }], selected, foreign,
   // confirmed, wallet, note, copied, now }. The big card shows the contract of cardIndex; the right column's
   // panels show the selected one; the selector and the other-contracts block need two contracts or more.
@@ -884,7 +980,7 @@
       return {
         state: "fatal", card: "unreadable", hasEntry: false, netChip: false, showConnect: false, showAddr: false,
         badCap: "Cannot start", badTitle: "This page cannot open the contract", badLine: s.fatal || "No contract was chosen.", badRetry: false,
-        note: "", showTabs: false, tabs: [], showOthers: false, others: []
+        note: "", showTabs: false, tabs: [], showOthers: false, others: [], announce: "This page cannot open the contract"
       };
     }
     var selected = Number.isInteger(s.selected) && s.selected >= 0 && s.selected < list.length ? s.selected : 0;
@@ -902,6 +998,7 @@
     }) : [];
     vm.others = several ? list.map(otherRow).filter(function (row) { return row.index !== index; }) : [];
     vm.showOthers = vm.card === "balance" && vm.others.length > 0;
+    vm.announce = announceOf(vm);
     return vm;
   }
 
@@ -915,6 +1012,11 @@
     MOVED: MOVED,
     NO_WALLET: NO_WALLET,
     NOT_CONFIRMED: NOT_CONFIRMED,
+    FRAMED: FRAMED,
+    timedFetch: timedFetch,
+    isFramed: isFramed,
+    onItsWay: onItsWay,
+    groupedAddress: groupedAddress,
     encodeAddress: encodeAddress,
     decodeAddress: decodeAddress,
     isAddress: isAddress,

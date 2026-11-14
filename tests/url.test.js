@@ -49,7 +49,24 @@ test("a contract outside the list with token and network is foreign, on the conf
   assert.equal(testnet.entry.site, null);
   assert.equal(testnet.entry.node, f.NODE);
   assert.equal(testnet.entry.api, f.API);
-  const mainnet = core.selectEntry(config(), "?contract=" + other + "&token=USDT-23V8&network=mainnet");
+});
+
+test("a link can only name a network one of the listed contracts uses: mainnet is refused until a mainnet contract is listed", () => {
+  const other = f.address(9);
+  const link = "?contract=" + other + "&token=USDT-23V8&network=mainnet";
+  assert.throws(() => core.selectEntry(config(), link), /network in the link is not one this page's contracts use \(testnet\)/);
+  const raw = f.goodRaw();
+  const listed = f.address(13);
+  raw.contracts[listed] = Object.assign({}, raw.contracts[f.CONTRACT], {
+    name: "Mainnet 1",
+    network: "mainnet",
+    contract: listed,
+    token: { id: "USDT-23V8", label: "USDT" },
+    node: f.MAINNET_NODE,
+    api: f.MAINNET_API,
+  });
+  const mainnet = core.selectEntry(core.validateConfig(raw), link);
+  assert.equal(mainnet.foreign, true);
   assert.equal(mainnet.entry.network, "mainnet");
   assert.equal(mainnet.entry.node, f.MAINNET_NODE);
   assert.equal(mainnet.entry.api, f.MAINNET_API);

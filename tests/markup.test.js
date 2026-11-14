@@ -81,6 +81,21 @@ test("style.css carries the plate's rules for the other contracts, the selector 
   }
 });
 
+test("the card is no live region; one hidden status line says which card is shown", () => {
+  const page = html();
+  assert.ok(page.includes('<div class="wd-card">'));
+  assert.ok(!/class="wd-card"[^>]*aria-live/.test(page), "the card carries no aria-live");
+  assert.ok(page.includes('<output id="announce" class="wd-sr" aria-live="polite"></output>'));
+  assert.ok(css().includes(".wd-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}"));
+});
+
+test("a claim not confirmed yet links its transaction from the pending card, and the warning for a contract outside the list shows its whole address", () => {
+  assert.ok(card("pending").includes('<a class="wd-sec" data-show="pendingLink" data-href="explorerHref" hidden target="_blank" rel="noopener">View on KleverScan</a>'));
+  const page = html();
+  const warning = page.slice(page.indexOf('data-show="foreign"'), page.indexOf('<div class="wd-card">'));
+  assert.ok(warning.includes('data-text="contractGrouped"'));
+});
+
 test("the avatar in the header carries wd-av, so a phone hides it", () => {
   assert.match(html(), /<span data-show="showAddr" hidden [^>]*><span class="wd-av" data-text="avatar" /);
 });

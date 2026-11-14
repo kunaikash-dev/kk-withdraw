@@ -11,9 +11,10 @@ function refused(raw, pattern) {
   });
 }
 
-test("the real contracts.json is valid and names the testnet contract as its default", () => {
+test("the real contracts.json is valid: its default names one of its entries, and its first entry is the testnet contract of the first close", () => {
   const config = core.validateConfig(f.realConfig());
-  assert.equal(config.default, f.CONTRACT);
+  assert.ok(config.contracts[config.default], "the default names an entry");
+  assert.equal(config.order[0], f.CONTRACT);
   const entry = config.contracts[f.CONTRACT];
   assert.deepEqual(
     { network: entry.network, contract: entry.contract, token: entry.token, precision: entry.precision, node: entry.node, api: entry.api, site: entry.site },

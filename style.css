@@ -11,6 +11,8 @@ button,a,input,select,label,[role=button]{touch-action:manipulation}
 body{margin:0;background:#0a0f2e}
 .num{font-family:"IBM Plex Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums}
 .display{font-family:"Archivo Black",system-ui,sans-serif;letter-spacing:-.02em}
+/* Not drawn, still read by a screen reader: the live region that says which card is shown. */
+.wd-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 button,a{font:inherit}
 .wd-bar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:14px;padding:0 24px;height:65px;box-sizing:border-box;background:#080c26;border-bottom:1px solid #232c63}
 .wd-wrap{max-width:1120px;margin:0 auto;padding:36px 24px 48px;display:grid;grid-template-columns:minmax(0,1fr) 400px;gap:24px;align-items:start}

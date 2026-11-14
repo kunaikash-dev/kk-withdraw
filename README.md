@@ -27,16 +27,20 @@ the casino site; once they are sealed, it connects the wallet and offers the cla
 | The contract | The page |
 |---|---|
 | open or closing | Withdraw on the casino site (its withdraw screen), with a countdown to the freeze when one is set. |
+| open or closing, and paused | Withdrawals are paused: the contract refuses the casino site's withdrawals during a pause, so the page does not send the player there. A closing contract keeps its countdown to the freeze. |
 | frozen, no seal yet | The site stopped at the freeze; the final balances are being sealed. |
 | a seal in its 24-hour veto window | Claims open at the end of the window, with a countdown. The sealed list is already shown. |
 | sealed | Connect Klever Wallet; then the final balance of that address and one button to withdraw it in full. |
 
 After the button: approve it in the wallet, wait for the network, done (with the transaction and the time it was
-confirmed). Cancelled in the wallet, or refused by the network: the button comes back ("Try again") and the balance is
-untouched. An address with no final balance, or one that already withdrew it, sees "Nothing to claim". A browser without
+confirmed). Cancelled in the wallet, or refused by the network: the button comes back ("Try again"), the balance is
+untouched, and the line under the card says why (for example that the wallet holds too little for the fee). Sent but
+not confirmed within two minutes: the page says so, links the transaction on KleverScan and offers no Try again; it
+keeps checking until the network or the contract decides. An address with no final balance, or one that already withdrew it, sees "Nothing to claim". A browser without
 the extension sees how to get it.
 
-All dates are in UTC. All amounts are written in full, at the token's precision.
+All dates are in UTC. All amounts are written in full, at the token's precision. A screen reader hears one sentence
+when the card changes; the countdown is not read out.
 
 ### Every closed contract
 
@@ -96,7 +100,10 @@ balance (`finalOf`) in every contract that has a sealed list (in its 24-hour che
   is none. With a URL, the sealed list offers it for download. The closing procedure publishes it in this repository
   as `final-balances/<contract address>.json`: the `balances` array of its export, unchanged and in its order (the
   sealed hash follows that order), so the URL is
-  `https://kunaikash-dev.github.io/kk-withdraw/final-balances/<contract address>.json`.
+  `https://kunaikash-dev.github.io/kk-withdraw/final-balances/<contract address>.json`. That file puts every
+  address's final balance of a closed contract on GitHub: a deliberate exception, decided on 14 November, to the rule
+  that keeps a running deployment's balances off GitHub. The list is the public proof players check against the sealed
+  hash, and every amount in it can already be read on chain through `finalOf`.
 - `default` names the entry selected before a wallet is connected, when the link names no contract. While a contract
   is closing, make it the default, so a visitor sees its closing state and the link to the casino site first.
 
@@ -141,10 +148,11 @@ Before that entry exists, the page already works for the new contract through th
 - No parameter: every entry, the `default` one selected.
 - `?contract=<address>` of an entry in `contracts.json`: every entry, that one selected. A `token=` or `network=` next to
   it changes nothing.
-- `?contract=<address>` of a contract that is not in `contracts.json`: only together with `token=<token id>` and
-  `network=testnet` or `network=mainnet`. The page then looks in that contract alone, shows a warning and builds no claim
-  until the player ticks that he compared the address with the one the casino published. The token's precision is read
-  from the network's API.
+- `?contract=<address>` of a contract that is not in `contracts.json`: only together with `token=<token id>` and a
+  `network=` that one of the listed contracts uses (today only `testnet`; `mainnet` once a mainnet contract is listed).
+  The page then looks in that contract alone, shows a warning with the contract's whole address in groups of four, and
+  builds no claim until the player ticks that he compared it with the one the casino published. The token's precision
+  is read from the network's API.
 - The node and the API always come from the config's network. `node=` or `api=` in a link is ignored.
 
 ## The claim
@@ -173,18 +181,21 @@ dropped (the division of klever-go `kdaFeesPool` `compute`). The pool must be ac
 
 The KLV balance comes from the extension's `getBalance`, the token balance from `getAssetBalance`; an extension error
 saying the account does not have that asset counts as zero. With neither enough KLV nor enough of the token, nothing is
-built and the page says:
+built, and the line under the card says:
 
 > The wallet does not hold enough KLV for the fee, and not enough of the play token to pay it through the fee pool. Nothing was sent.
 
 After the broadcast the page asks the API for the transaction (`GET <api>/v1.0/transaction/<hash>?withResults=true`)
-until it says `success` or `fail`, for at most two minutes; then the contract's `finalOf` decides.
+until it says `success` or `fail`, for two minutes by the clock. If neither has come by then and `finalOf` does not read
+claimed either, the claim is not confirmed yet: the page links the transaction on KleverScan, offers no Try again, and
+asks the API and `finalOf` again every 30 seconds until one of them decides.
 
 ## The contract's views the page reads
 
 All through `POST <node>/vm/query`, at the node of each contract's network: `status` in every contract, `finalOf`
 after connecting in every contract with a sealed list, and the four views of the sealed list for the contract the
-panels show.
+panels show. Every request, to `contracts.json`, the node or the API, gives up after 15 seconds; a contract that could
+not be read shows why, with Try again.
 
 | View | For |
 |---|---|
@@ -233,8 +244,10 @@ npm test
 ```
 
 Plain `node --test`, no dependency, no network: the node, the API and the wallet are fakes. The tests cover the
-config and the link rules, the claim call and both fee routes, the reads of the views, the state the page shows for
-every case, every closed contract (the reads in each, the selection, the other-contracts block, the selector, and
+config and the link rules, the claim call and both fee routes, the claim's failures (a wallet that cannot connect, a
+balance that cannot be read, a broadcast that fails, a transaction the network refused) with the reason the page shows
+for each, a claim not confirmed in time, requests that give up, a paused contract, the frame check, the reads of the
+views, the state the page shows for every case, every closed contract (the reads in each, the selection, the other-contracts block, the selector, and
 "Nothing to claim" only with no balance anywhere), the amounts and the dates, the markup against the design plate,
 and the files themselves (nothing loaded from another host, no inline script or event handler, every loaded file
 present, a licence beside every font).
@@ -243,3 +256,7 @@ present, a licence beside every font).
 
 GitHub Pages, from the branch `main`, folder `/` (root). Every path in the page is relative, so it works under
 `https://<owner>.github.io/<repository>/` as well as on its own domain.
+
+The page does not run inside a frame of another page, where a page laid over it could steer the clicks: it says so and
+links to itself, to be opened in a tab of its own. GitHub Pages cannot send a header that forbids framing, so the page
+checks it itself.
