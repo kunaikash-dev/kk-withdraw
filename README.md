@@ -102,10 +102,8 @@ balance (`finalOf`) in every contract that has a sealed list (in its 24-hour che
   is none. With a URL, the sealed list offers it for download. The closing procedure publishes it in this repository
   as `final-balances/<contract address>.json`: the `balances` array of its export, unchanged and in its order (the
   sealed hash follows that order), so the URL is
-  `https://kunaikash-dev.github.io/kk-withdraw/final-balances/<contract address>.json`. That file puts every
-  address's final balance of a closed contract on GitHub: a deliberate exception, decided on 14 November, to the rule
-  that keeps a running deployment's balances off GitHub. The list is the public proof players check against the sealed
-  hash, and every amount in it can already be read on chain through `finalOf`.
+  `https://kunaikash-dev.github.io/kk-withdraw/final-balances/<contract address>.json` (see "What this repository
+  publishes" below).
 - `default` names the entry selected before a wallet is connected, when the link names no contract. While a contract
   is closing, make it the default, so a visitor sees its closing state and the link to the casino site first.
 
@@ -256,6 +254,14 @@ views, the state the page shows for every case, every closed contract (the reads
 "Nothing to claim" only with no balance anywhere), the amounts and the dates, the markup against the design plate,
 and the files themselves (nothing loaded from another host, no inline script or event handler, every loaded file
 present, a licence beside every font).
+
+## What this repository publishes
+
+Besides the page, this repository publishes the final balances of each closed contract, as
+`final-balances/<contract address>.json`. That puts every address's final balance of a closed contract on GitHub: a
+deliberate exception, decided on 14 November, to the rule that keeps a running deployment's balances off GitHub. The
+list is the public proof players check against the sealed hash, and every amount in it can already be read on chain
+through `finalOf`.
 
 ## Hosting
 
