@@ -11,9 +11,8 @@ function refused(raw, pattern) {
   });
 }
 
-test("the real contracts.json is valid: its default names one of its entries, and its first entry is the testnet contract of the first close", () => {
+test("the real contracts.json passes the page's own check, and its first entry is the testnet contract of the first close", () => {
   const config = core.validateConfig(f.realConfig());
-  assert.ok(config.contracts[config.default], "the default names an entry");
   assert.equal(config.order[0], f.CONTRACT);
   const entry = config.contracts[f.CONTRACT];
   assert.deepEqual(

@@ -11,6 +11,7 @@
   // so, and links to itself to be opened in a tab of its own.
   if (K.isFramed(window)) {
     var refusal = document.createElement("p");
+    refusal.className = "wd-framed";
     refusal.textContent = K.FRAMED + " ";
     var own = document.createElement("a");
     own.href = window.location.href;
@@ -27,7 +28,9 @@
   var TX_RECHECK_MS = 30000;
   var WALLET_WAIT_MS = 2000;
   var WALLET_POLL_MS = 100;
-  var TX_POLL_MS = 2500;
+  // The public API allows about ten requests a minute per address and endpoint: one look every six seconds stays under.
+  var TX_POLL_MS = 6000;
+  var RATE_WAITS_MS = [5000, 10000, 20000];
   var TX_WAIT_MS = 120000;
   var COPIED_MS = 1600;
   var DEADLINE_REREAD_MS = 30000;
@@ -48,10 +51,11 @@
   var reading = null;
   var drawn = {};
 
-  // Every request, to contracts.json, the node or the API, gives up after FETCH_TIMEOUT_MS.
-  var fetchFn = K.timedFetch(function (url, init) {
+  // Every request, to contracts.json, the node or the API, gives up after FETCH_TIMEOUT_MS, the reading of its answer
+  // included, and an answer of 429 (too many requests) is asked again after each of RATE_WAITS_MS.
+  var fetchFn = K.politeFetch(K.timedFetch(function (url, init) {
     return window.fetch(url, init);
-  }, FETCH_TIMEOUT_MS);
+  }, FETCH_TIMEOUT_MS), RATE_WAITS_MS, sleep);
 
   function messageOf(error) {
     return error && error.message ? error.message : String(error);
@@ -221,13 +225,14 @@
     return reading;
   }
 
-  // One contract again, once its countdown has run out.
+  // One contract again, once its countdown has run out: its status alone, and the address's balance once claims are
+  // open and it was not read yet; the sealed list cannot change at a deadline. A read that fails keeps the status read
+  // before it, so the next tick tries again.
   async function readOne(contract) {
     var statuses = await K.readStatuses(fetchFn, [contract]);
-    contract.status = statuses[0];
-    if (contract === contractAt(model.selected)) await ensureSealed(contract, true);
-    else contract.sealed = null;
-    await readFinalOf(contract);
+    contract.status = K.keptStatus(contract.status, statuses[0]);
+    if (contract === contractAt(model.selected)) await ensureSealed(contract);
+    if (K.phaseOf(contract.status) === "sealed" && (!contract.final || contract.final.error)) await readFinalOf(contract);
     render();
   }
 
@@ -319,72 +324,21 @@
     return model.contracts.some(function (contract) { return K.onItsWay(contract.claim); });
   }
 
-  async function settle(contract, hash, amount, at) {
-    contract.claim = { phase: "done", amount: amount, hash: hash, at: at };
-    await readFinalOf(contract);
-    try {
-      contract.sealed = await K.readSealedList(fetchFn, contract.entry);
-    } catch (error) {
-      // The list read before the claim stays on the page.
-    }
+  // A new state of a followed claim. A claim that is done or failed reads the balance again, and one that is done also
+  // what is still to claim: the rest of the sealed list cannot change.
+  async function showClaim(contract, next) {
+    contract.claim = next;
     render();
-  }
-
-  // One look at the transaction. True once the network decided it: settled as done, or failed with its reason.
-  async function decided(contract, hash, amount) {
-    var record;
-    try {
-      record = await K.readTransaction(fetchFn, contract.entry, hash);
-    } catch (error) {
-      record = { status: "pending" };
-    }
-    if (record.status === "success") {
-      await settle(contract, hash, amount, record.at || Date.now());
-      return true;
-    }
-    if (record.status === "failed") {
-      contract.claim = { phase: "failed", amount: amount, hash: hash, reason: record.reason };
-      await readFinalOf(contract);
-      render();
-      return true;
-    }
-    return false;
-  }
-
-  // Follows a sent claim for TX_WAIT_MS by the clock. Without a verdict by then, and with finalOf not reading claimed
-  // either, the claim is not confirmed yet: the page links the transaction, offers no Try again, and looks again every
-  // TX_RECHECK_MS until the network or the contract decides. A claim replaced meanwhile (another address connected)
-  // is no longer followed.
-  async function follow(contract, hash, amount) {
-    var sent = contract.claim;
-    var started = Date.now();
-    while (Date.now() - started < TX_WAIT_MS) {
-      await sleep(TX_POLL_MS);
-      if (contract.claim !== sent) return;
-      if (await decided(contract, hash, amount)) return;
-    }
-    if (contract.claim !== sent) return;
+    if (next.phase !== "done" && next.phase !== "failed") return;
     await readFinalOf(contract);
-    if (contract.claim !== sent) return;
-    if (contract.final && contract.final.claimed) {
-      await settle(contract, hash, amount, Date.now());
-      return;
-    }
-    var unconfirmed = { phase: "unconfirmed", amount: amount, hash: hash };
-    contract.claim = unconfirmed;
-    render();
-    for (;;) {
-      await sleep(TX_RECHECK_MS);
-      if (contract.claim !== unconfirmed) return;
-      if (await decided(contract, hash, amount)) return;
-      await readFinalOf(contract);
-      if (contract.claim !== unconfirmed) return;
-      if (contract.final && contract.final.claimed) {
-        await settle(contract, hash, amount, Date.now());
-        return;
+    if (next.phase === "done" && contract.sealed && !contract.sealed.error) {
+      try {
+        contract.sealed = Object.assign({}, contract.sealed, { still: await K.readStillOwed(fetchFn, contract.entry) });
+      } catch (error) {
+        // The figure read before the claim stays on the page.
       }
-      render();
     }
+    render();
   }
 
   // The claim of the contract the big card shows.
@@ -432,7 +386,19 @@
     }
     contract.claim = { phase: "waiting", amount: amount, hash: outcome.hash };
     render();
-    await follow(contract, outcome.hash, amount);
+    await K.followClaim({
+      fetchFn: fetchFn,
+      entry: contract.entry,
+      address: model.wallet.address,
+      claim: contract.claim,
+      current: function () { return contract.claim; },
+      update: function (next) { return showClaim(contract, next); },
+      sleep: sleep,
+      now: function () { return Date.now(); },
+      waitMs: TX_WAIT_MS,
+      pollMs: TX_POLL_MS,
+      recheckMs: TX_RECHECK_MS
+    });
   }
 
   // ---- the rest ----

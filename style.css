@@ -11,6 +11,9 @@ button,a,input,select,label,[role=button]{touch-action:manipulation}
 body{margin:0;background:#0a0f2e}
 .num{font-family:"IBM Plex Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums}
 .display{font-family:"Archivo Black",system-ui,sans-serif;letter-spacing:-.02em}
+/* What a frame of another page shows instead of the page: its own colours, since the page's root is gone. */
+.wd-framed{margin:0;padding:24px 16px;font-family:'IBM Plex Sans',system-ui,sans-serif;font-size:15px;line-height:1.6;color:#dcd9ed}
+.wd-framed a{color:#b3bdff}
 /* Not drawn, still read by a screen reader: the live region that says which card is shown. */
 .wd-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 button,a{font:inherit}

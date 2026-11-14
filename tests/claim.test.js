@@ -124,11 +124,13 @@ test("a wallet that moved to another address is not claimed for", async () => {
   assert.ok(!kinds(wallet.calls).includes("build"));
 });
 
-test("a broadcast without a transaction hash is failed", async () => {
+test("a broadcast without a usable transaction hash is followed through finalOf, never failed into a second claim", async () => {
   const player = f.address(7);
-  const wallet = f.fakeHost({ klv: Number(needed()), address: player, hash: null });
-  const outcome = await core.runClaim({ host: wallet.host, entry: entry(), foreign: false, confirmed: false, address: player, fetchFn: f.fakeFetch({}).fetchFn });
-  assert.equal(outcome.phase, "failed");
+  for (const hash of [null, "not-a-transaction-hash"]) {
+    const wallet = f.fakeHost({ klv: Number(needed()), address: player, hash });
+    const outcome = await core.runClaim({ host: wallet.host, entry: entry(), foreign: false, confirmed: false, address: player, fetchFn: f.fakeFetch({}).fetchFn });
+    assert.deepEqual(outcome, { phase: "waiting", hash: null }, String(hash));
+  }
 });
 
 const built = (calls) => kinds(calls).filter((kind) => kind === "build" || kind === "sign" || kind === "broadcast");

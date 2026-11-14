@@ -234,6 +234,14 @@ test("#error and #failed: the plate's words, the untouched balance, and the butt
   assert.equal(vm.errDetail, undefined);
 });
 
+test("a re-read that fails keeps the status read before it; a first read that fails stays an error", () => {
+  const failed = { error: "status: the node answered 502" };
+  assert.equal(core.keptStatus(VETO, failed), VETO);
+  assert.equal(core.keptStatus(VETO, SEALED), SEALED);
+  assert.equal(core.keptStatus(null, failed), failed);
+  assert.equal(core.keptStatus({ error: "status: an earlier read" }, failed), failed);
+});
+
 test("a claim that did not go through says why on the line under the plate's card", () => {
   let vm = vmOf(connected(OWED, { phase: "cancelled", amount: 120000000n, reason: "User rejected" }));
   assert.equal(vm.errTitle, "You did not approve it");
@@ -261,6 +269,10 @@ test("#pending after two minutes: not confirmed yet, the transaction on KleverSc
   assert.equal(vm.pendingLink, true);
   assert.equal(vm.explorerHref, "https://testnet.kleverscan.org/transaction/" + f.TX_HASH);
   assert.equal(vmOf(connected(OWED, { phase: "waiting", amount: 120000000n, hash: f.TX_HASH })).pendingLink, false);
+  const untracked = vmOf(connected(OWED, { phase: "unconfirmed", amount: 120000000n, hash: null }));
+  assert.equal(untracked.pendingTitle, "Not confirmed yet");
+  assert.equal(untracked.pendingLine, core.NO_HASH, "without a hash the page says it follows the contract instead");
+  assert.equal(untracked.pendingLink, false);
   for (const phase of ["approve", "waiting", "unconfirmed"]) assert.equal(core.onItsWay({ phase }), true, phase);
   for (const claim of [null, { phase: "failed" }, { phase: "cancelled" }, { phase: "done" }]) assert.equal(core.onItsWay(claim), false);
 });

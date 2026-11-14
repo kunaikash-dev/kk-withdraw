@@ -32,7 +32,7 @@
   var FOREIGN = "This contract is not in this page's list. Compare its address with the one the casino published, tick the box, and only then withdraw.";
   var MOVED = "The wallet address changed. Check the final balance of this address, then withdraw again.";
   var NO_WALLET = "The Klever Wallet extension is not on this page.";
-  var NO_HASH = "The wallet sent the transaction but gave no transaction hash back.";
+  var NO_HASH = "Klever Wallet gave no transaction hash back, so this page cannot look the transaction up. It keeps checking the contract until your balance shows claimed.";
   var NOT_CONFIRMED = "Sent, but the network has not confirmed it within two minutes. This page keeps checking the contract; you can follow the transaction on KleverScan.";
   var FRAMED = "This page does not run inside another page. Open it in a browser tab of its own.";
   var HOLDS_NONE = /does not have asset with id/;
@@ -151,18 +151,43 @@
 
   // ---- requests and frames ----
 
-  // A fetch that gives up after ms milliseconds: a node or API that takes a request and never answers becomes an
-  // error the page can show, with Try again, instead of a page that waits for ever.
+  // A fetch that gives up after ms milliseconds, the reading of its body included: a node or API that takes a
+  // request and never answers, or sends its headers and then stalls, becomes an error the page can show, with Try
+  // again, instead of a page that waits for ever. Its answer is { ok, status, json }, all the page reads.
   function timedFetch(fetchFn, ms) {
     return function (url, init) {
       var controller = new AbortController();
       var timer = setTimeout(function () {
         controller.abort(new Error("no answer within " + ms / 1000 + " seconds"));
       }, ms);
+      var stop = function () { clearTimeout(timer); };
       var options = Object.assign({}, init, { signal: controller.signal });
       return Promise.resolve()
         .then(function () { return fetchFn(url, options); })
-        .finally(function () { clearTimeout(timer); });
+        .then(function (response) {
+          return {
+            ok: response.ok,
+            status: response.status,
+            json: function () {
+              return Promise.resolve().then(function () { return response.json(); }).finally(stop);
+            }
+          };
+        }, function (error) {
+          stop();
+          throw error;
+        });
+    };
+  }
+
+  // Asks again after an answer of 429 (too many requests), after each wait in turn: the public node and API allow
+  // about ten requests a minute per address, and a page that waits a moment is better than one that cannot read.
+  function politeFetch(fetchFn, waits, sleep) {
+    return async function (url, init) {
+      for (var i = 0; ; i++) {
+        var response = await fetchFn(url, init);
+        if (response.status !== 429 || i >= waits.length) return response;
+        await sleep(waits[i]);
+      }
     };
   }
 
@@ -465,8 +490,67 @@
       return { phase: "failed", reason: messageOf(error) };
     }
     var hash = answer && answer.data && answer.data.txsHashes && answer.data.txsHashes[0];
-    if (typeof hash !== "string" || !/^[0-9a-fA-F]{64}$/.test(hash)) return { phase: "failed", reason: NO_HASH };
+    // A broadcast without a usable hash may still have sent the claim: it is followed through finalOf, never retried.
+    if (typeof hash !== "string" || !/^[0-9a-fA-F]{64}$/.test(hash)) return { phase: "waiting", hash: null };
     return { phase: "waiting", hash: hash.toLowerCase() };
+  }
+
+  // Follows a sent claim until the network or the contract decides it. o carries fetchFn, entry, address, the claim
+  // ({ phase: "waiting", amount, hash }), current() (the claim the page holds now for that contract), update(claim)
+  // (the page shows a new state; it may return a promise), sleep(ms), now(), and the waits waitMs, pollMs, recheckMs.
+  // The API is asked about the transaction every pollMs for waitMs by the clock. Without a verdict by then, and with
+  // finalOf not reading claimed either, the claim is not confirmed yet: no Try again, and the API and finalOf are asked
+  // again every recheckMs until one of them decides. A claim without a hash is not confirmed yet from the start, and
+  // finalOf alone decides it. Following stops as soon as the page holds another claim (another address connected).
+  async function followClaim(o) {
+    var amount = o.claim.amount;
+    var hash = o.claim.hash || null;
+    var followed = o.claim;
+    function stale() {
+      return o.current() !== followed;
+    }
+    async function verdict() {
+      if (!hash) return null;
+      var record;
+      try {
+        record = await readTransaction(o.fetchFn, o.entry, hash);
+      } catch (error) {
+        record = { status: "pending" };
+      }
+      if (record.status === "success") return { phase: "done", amount: amount, hash: hash, at: record.at || o.now() };
+      if (record.status === "failed") return { phase: "failed", amount: amount, hash: hash, reason: record.reason };
+      return null;
+    }
+    async function claimedOnChain() {
+      try {
+        return (await readFinal(o.fetchFn, o.entry, o.address)).claimed === true;
+      } catch (error) {
+        return false;
+      }
+    }
+    // Shows a verdict, unless the claim was replaced while it was asked for. True when following is over.
+    async function decided(next) {
+      if (stale()) return true;
+      if (!next) return false;
+      await o.update(next);
+      return true;
+    }
+    if (hash) {
+      var started = o.now();
+      while (o.now() - started < o.waitMs) {
+        await o.sleep(o.pollMs);
+        if (await decided(await verdict())) return;
+      }
+    }
+    if (await decided((await claimedOnChain()) ? { phase: "done", amount: amount, hash: hash, at: o.now() } : null)) return;
+    if (stale()) return;
+    followed = { phase: "unconfirmed", amount: amount, hash: hash };
+    await o.update(followed);
+    for (;;) {
+      await o.sleep(o.recheckMs);
+      if (await decided(await verdict())) return;
+      if (await decided((await claimedOnChain()) ? { phase: "done", amount: amount, hash: hash, at: o.now() } : null)) return;
+    }
   }
 
   // ---- reads from the node and the API ----
@@ -478,14 +562,16 @@
       body: JSON.stringify({ ScAddress: contract, FuncName: func, Args: args || [] })
     });
     var body = null;
+    var unread = null;
     try {
       body = await response.json();
     } catch (error) {
-      body = null;
+      unread = messageOf(error);
     }
     var data = body && body.data && body.data.data ? body.data.data : (body && body.data ? body.data : body);
     if (!data || data.returnCode !== "Ok") {
-      var reason = (data && (data.returnMessage || data.returnCode)) || (body && body.error) || ("the node answered " + response.status);
+      // A body that could not be read says why only when the answer itself was a success (a stall, not a 429 page).
+      var reason = (data && (data.returnMessage || data.returnCode)) || (body && body.error) || (response.ok && unread) || ("the node answered " + response.status);
       throw new Error(func + ": " + reason);
     }
     if (!Array.isArray(data.returnData)) throw new Error(func + ": the node returned no returnData");
@@ -511,6 +597,12 @@
     var hash = hexOf(rows[3][0] || []);
     if (hash.length !== 64) throw new Error("sealedHash: the node returned " + hash.length / 2 + " bytes, not 32");
     return { count: u64Of(rows[0][0] || []), total: u64Of(rows[1][0] || []), still: u64Of(rows[2][0] || []), hash: hash };
+  }
+
+  // What is still to claim, read alone after a claim: the other three views of the sealed list cannot change.
+  async function readStillOwed(fetchFn, entry) {
+    var rows = await vmQuery(fetchFn, entry.node, entry.contract, "stillOwed", []);
+    return u64Of(rows[0] || []);
   }
 
   async function readTransaction(fetchFn, entry, hash) {
@@ -641,6 +733,12 @@
   }
 
   // ---- what the page shows ----
+
+  // The status to keep after a re-read: the new one, unless it failed and an earlier one was read, so a countdown that
+  // ran out is read again at the next tick instead of turning into an error.
+  function keptStatus(previous, fresh) {
+    return fresh && fresh.error && previous && !previous.error ? previous : fresh;
+  }
 
   function phaseOf(status) {
     if (!status || status.error || typeof status.state !== "bigint") return "unknown";
@@ -818,6 +916,9 @@
     if (holds(contract.final) && entry.precision !== null) {
       row.can = true;
       row.label = "Withdraw " + formatUnits(contract.final.amount, entry.precision) + " " + entry.token.label;
+    } else if (holds(contract.final)) {
+      // A balance whose token precision is still being read cannot be written yet.
+      row.label = "Reading";
     } else if (phase === "unknown") {
       row.label = contract.status ? "Not readable" : "Reading";
     } else if (phase === "open" || phase === "closing" || phase === "frozen") {
@@ -874,7 +975,7 @@
     var unconfirmed = !!claim && claim.phase === "unconfirmed";
     vm.pendingTitle = unconfirmed ? "Not confirmed yet" : waiting ? "Waiting for the network" : "Approve it in Klever Wallet";
     vm.pendingLine = unconfirmed
-      ? NOT_CONFIRMED
+      ? (claim.hash ? NOT_CONFIRMED : NO_HASH)
       : waiting ? "Sent. It usually takes a few seconds; keep this page open." : "Your wallet shows a call to claimFinal on the contract. Check it and approve.";
     vm.pendingAmount = amountText + " " + label + " → " + vm.addrShort;
 
@@ -1013,7 +1114,12 @@
     NO_WALLET: NO_WALLET,
     NOT_CONFIRMED: NOT_CONFIRMED,
     FRAMED: FRAMED,
+    NO_HASH: NO_HASH,
     timedFetch: timedFetch,
+    politeFetch: politeFetch,
+    followClaim: followClaim,
+    readStillOwed: readStillOwed,
+    keptStatus: keptStatus,
     isFramed: isFramed,
     onItsWay: onItsWay,
     groupedAddress: groupedAddress,

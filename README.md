@@ -32,12 +32,13 @@ the casino site; once they are sealed, it connects the wallet and offers the cla
 | a seal in its 24-hour veto window | Claims open at the end of the window, with a countdown. The sealed list is already shown. |
 | sealed | Connect Klever Wallet; then the final balance of that address and one button to withdraw it in full. |
 
-After the button: approve it in the wallet, wait for the network, done (with the transaction and the time it was
-confirmed). Cancelled in the wallet, or refused by the network: the button comes back ("Try again"), the balance is
-untouched, and the line under the card says why (for example that the wallet holds too little for the fee). Sent but
-not confirmed within two minutes: the page says so, links the transaction on KleverScan and offers no Try again; it
-keeps checking until the network or the contract decides. An address with no final balance, or one that already withdrew it, sees "Nothing to claim". A browser without
-the extension sees how to get it.
+After the button: approve it in the wallet, wait for the network, done (with the transaction and the time the network
+confirmed it; when the contract's own record is what showed it, the time the page saw that). Cancelled in the wallet,
+or refused by the network: the button comes back ("Try again"), the balance is untouched, and the line under the card
+says why (for example that the wallet holds too little for the fee). Sent but not confirmed within two minutes, or sent
+by a wallet that gave no transaction hash back: the page says so, links the transaction on KleverScan when it has its
+hash, offers no Try again, and keeps checking until the network or the contract decides. An address with no final
+balance, or one that already withdrew it, sees "Nothing to claim". A browser without the extension sees how to get it.
 
 All dates are in UTC. All amounts are written in full, at the token's precision. A screen reader hears one sentence
 when the card changes; the countdown is not read out.
@@ -52,8 +53,9 @@ balance (`finalOf`) in every contract that has a sealed list (in its 24-hour che
   contract chosen by the link stays selected when it has one. With no balance to claim anywhere, a balance still in
   its 24-hour check is selected, and that contract's state is shown.
 - Under the Withdraw button, "In the other closed contracts" lists every other contract: a Withdraw button with the
-  amount where the address holds a balance (it selects that contract), "Nothing to claim" where it holds none, and the
-  contract's state (Closing, Frozen, Open) where there is no sealed list yet.
+  amount where the address holds a balance (it selects that contract), "Nothing to claim" where it holds none, the
+  contract's state (Open, Closing or Frozen; Paused or Closing, paused during a pause) where there is no sealed list
+  yet, and "Reading" while a balance's token precision is still being read.
 - "Nothing to claim" is shown only when no contract holds a balance for the address, and only once every contract
   was read.
 - In the right column, "Closed contracts" selects the contract the two panels below describe: its state, address,
@@ -136,10 +138,6 @@ If that contract uses another play token, set `token` and `precision` to it. If 
 `mainnet` and `node` and `api` to the mainnet ones above. Set `default` to the contract a visitor should see first
 before connecting. `npm test` checks the file.
 
-One guard waits for that moment: in `core.js`, `otherRow` offers no Withdraw button for a contract whose precision is
-not known yet. Only a contract named in the link lacks a precision until it is read, and such a contract is always alone
-on the page, so the guard has no test while the list holds one contract. Add its test together with the second entry.
-
 Before that entry exists, the page already works for the new contract through the link (below):
 `?contract=<new contract address>&token=TKUNAI-125X&network=testnet`.
 
@@ -186,16 +184,21 @@ built, and the line under the card says:
 > The wallet does not hold enough KLV for the fee, and not enough of the play token to pay it through the fee pool. Nothing was sent.
 
 After the broadcast the page asks the API for the transaction (`GET <api>/v1.0/transaction/<hash>?withResults=true`)
-until it says `success` or `fail`, for two minutes by the clock. If neither has come by then and `finalOf` does not read
-claimed either, the claim is not confirmed yet: the page links the transaction on KleverScan, offers no Try again, and
-asks the API and `finalOf` again every 30 seconds until one of them decides.
+every 6 seconds until it says `success` or `fail`, for two minutes by the clock. If neither has come by then and
+`finalOf` does not read claimed either, the claim is not confirmed yet: the page links the transaction on KleverScan,
+offers no Try again, and asks the API and `finalOf` again every 30 seconds until one of them decides. A wallet that
+gives no usable transaction hash back may still have sent the claim: it is not confirmed yet from the start, and
+`finalOf` alone decides it. After a claim the page reads the balance again, and of the sealed list only `stillOwed`.
 
 ## The contract's views the page reads
 
 All through `POST <node>/vm/query`, at the node of each contract's network: `status` in every contract, `finalOf`
 after connecting in every contract with a sealed list, and the four views of the sealed list for the contract the
-panels show. Every request, to `contracts.json`, the node or the API, gives up after 15 seconds; a contract that could
-not be read shows why, with Try again.
+panels show. Every request, to `contracts.json`, the node or the API, gives up after 15 seconds, the reading of its
+answer included; a contract that could not be read shows why, with Try again. The public node and API allow about ten
+requests a minute per address, so an answer of 429 (too many requests) is asked again after 5, 10 and 20 seconds, and
+when a countdown runs out the page reads only the contract's status again (every 30 seconds until it changes, keeping
+the countdown when a read fails), plus `finalOf` once claims open if it was not read yet.
 
 | View | For |
 |---|---|
@@ -246,7 +249,9 @@ npm test
 Plain `node --test`, no dependency, no network: the node, the API and the wallet are fakes. The tests cover the
 config and the link rules, the claim call and both fee routes, the claim's failures (a wallet that cannot connect, a
 balance that cannot be read, a broadcast that fails, a transaction the network refused) with the reason the page shows
-for each, a claim not confirmed in time, requests that give up, a paused contract, the frame check, the reads of the
+for each, following a sent claim to its verdict on a fake clock (`followClaim`: confirmed, refused, not confirmed in
+time, decided by `finalOf`, replaced, without a hash), requests that give up (a stalled answer included) or meet a 429,
+a paused contract, the frame check, the reads of the
 views, the state the page shows for every case, every closed contract (the reads in each, the selection, the other-contracts block, the selector, and
 "Nothing to claim" only with no balance anywhere), the amounts and the dates, the markup against the design plate,
 and the files themselves (nothing loaded from another host, no inline script or event handler, every loaded file

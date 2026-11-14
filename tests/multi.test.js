@@ -77,12 +77,13 @@ test("the config lists every closed contract in its file order, each with its na
   ]);
   assert.equal(core.closedText("2030-11"), "closed Nov 2030");
   assert.equal(core.closedText("2031-08"), "closed Aug 2031");
-  const real = core.validateConfig(f.realConfig());
-  assert.equal(real.order[0], f.CONTRACT, "the first entry stays the contract of the first close");
-  for (const key of real.order) {
-    assert.equal(typeof real.contracts[key].name, "string");
-    assert.match(real.contracts[key].closed, /^\d{4}-\d{2}$/);
-  }
+});
+
+test("the row of a contract with a balance whose precision is still being read says Reading, never Nothing to claim", () => {
+  const model = three({ finals: [owed(120000000), owed(35500000), NOTHING] });
+  model.contracts[1].entry.precision = null;
+  const row = core.viewModel(model).others.find((other) => other.index === 1);
+  assert.deepEqual({ can: row.can, label: row.label }, { can: false, label: "Reading" });
 });
 
 test("a contract without a name, with a name another contract has, or without a close month is refused", () => {
