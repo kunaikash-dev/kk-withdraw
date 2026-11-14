@@ -14,16 +14,24 @@ const REFUSED = () => f.json(200, { data: { transaction: { hash: f.TX_HASH, stat
 // Twenty looks, six seconds apart, fill the two minutes.
 const TWO_MINUTES_PENDING = Array(20).fill(PENDING);
 
-// answers.tx: one answer per look at the transaction; answers.claimed: one finalOf flag per read. The last repeats.
-// onSleep(t, replace) runs after each wait; replace() makes the page hold another claim.
+// answers.tx: one answer per look at the transaction; answers.claimed: one finalOf answer per read, a flag or an
+// answer of its own. The last of each repeats. onSleep(t, replace) runs after each wait and onFinal(n, replace) at the
+// n-th finalOf read; replace() makes the page hold another claim.
 function following(answers, options) {
-  const o = Object.assign({ hash: f.TX_HASH, onSleep: null }, options);
+  const o = Object.assign({ hash: f.TX_HASH, onSleep: null, onFinal: null }, options);
   let t = 0;
   const looks = { tx: 0, final: 0 };
   const updates = [];
   const pick = (list, i) => list[Math.min(i, list.length - 1)];
+  const replace = () => (current = { phase: "approve", amount: 1n });
   const net = f.fakeFetch({
-    vm: { finalOf: () => f.vmOk([f.flag(true), f.u64(120000000), f.flag(pick(answers.claimed || [false], looks.final++))]) },
+    vm: {
+      finalOf: () => {
+        const answer = pick(answers.claimed || [false], looks.final++);
+        if (o.onFinal) o.onFinal(looks.final, replace);
+        return typeof answer === "function" ? answer() : f.vmOk([f.flag(true), f.u64(120000000), f.flag(answer)]);
+      },
+    },
     get: { [TX_URL]: () => pick(answers.tx || [PENDING], looks.tx++)() },
   });
   const claim = { phase: "waiting", amount: 120000000n, hash: o.hash };
@@ -43,7 +51,7 @@ function following(answers, options) {
       // test's own time limit instead of holding the process.
       sleep: async (ms) => {
         t += ms;
-        if (o.onSleep) o.onSleep(t, () => (current = { phase: "approve", amount: 1n }));
+        if (o.onSleep) o.onSleep(t, replace);
         await new Promise((resolve) => setImmediate(resolve));
       },
       now: () => t,
@@ -102,6 +110,41 @@ test("a claim the page replaced while it was followed gets no verdict, in the tw
   await h.run();
   assert.deepEqual(h.updates, [], "the success of the replaced claim is not shown");
   h = following({ tx: TWO_MINUTES_PENDING.concat([SUCCESS]), claimed: [false] }, { onSleep: (t, replace) => t === 150000 && replace() });
+  await h.run();
+  assert.deepEqual(
+    h.updates.map((update) => update.phase),
+    ["unconfirmed"]
+  );
+});
+
+test("a look at the transaction that fails is no verdict yet, and a success without a time takes the page's", { timeout: 5000 }, async () => {
+  const thrown = () => {
+    throw new Error("no answer within 15 seconds");
+  };
+  const undated = () => f.json(200, { data: { transaction: { hash: f.TX_HASH, status: "success" } } });
+  const h = following({ tx: [thrown, undated] });
+  await h.run();
+  assert.deepEqual(h.updates, [{ t: 12000, phase: "done", amount: 120000000n, hash: f.TX_HASH, at: 12000 }]);
+});
+
+test("a finalOf read that fails counts as not claimed: the claim is not confirmed yet until the network decides", { timeout: 5000 }, async () => {
+  const broken = () => f.json(200, { data: { data: { returnCode: "UserError", returnMessage: "the node is busy" } } });
+  const h = following({ tx: TWO_MINUTES_PENDING.concat([SUCCESS]), claimed: [broken] });
+  await h.run();
+  assert.deepEqual(
+    h.updates.map((update) => [update.t, update.phase]),
+    [
+      [120000, "unconfirmed"],
+      [150000, "done"],
+    ]
+  );
+});
+
+test("a claim replaced while the contract's record is read gets nothing more, at the two-minute mark or after", { timeout: 5000 }, async () => {
+  let h = following({ tx: [PENDING], claimed: [true] }, { onFinal: (n, replace) => n === 1 && replace() });
+  await h.run();
+  assert.deepEqual(h.updates, [], "the replaced claim is not shown as done");
+  h = following({ tx: TWO_MINUTES_PENDING.concat([PENDING]), claimed: [false, true] }, { onFinal: (n, replace) => n === 2 && replace() });
   await h.run();
   assert.deepEqual(
     h.updates.map((update) => update.phase),

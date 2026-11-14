@@ -31,6 +31,25 @@ test("the sealed list is read from pendingCount, pendingTotal, stillOwed and sea
   assert.deepEqual(net.calls.map((call) => call.body.FuncName).sort(), ["pendingCount", "pendingTotal", "sealedHash", "stillOwed"]);
 });
 
+test("after a claim only stillOwed is read again, at the entry's node", async () => {
+  const net = f.fakeFetch({ vm: { stillOwed: [f.u64(9882551200)] } });
+  assert.equal(await core.readStillOwed(net.fetchFn, entry()), 9882551200n);
+  assert.deepEqual(
+    net.calls.map((call) => [call.url, call.body.FuncName]),
+    [[f.NODE + "/vm/query", "stillOwed"]]
+  );
+  const empty = f.fakeFetch({ vm: { stillOwed: [] } });
+  await assert.rejects(core.readStillOwed(empty.fetchFn, entry()), /stillOwed: the node returned no value/);
+});
+
+test("a view answer without a result names the node's status; a 429 page that is no JSON says 429, not the parse error", async () => {
+  const shapeless = f.fakeFetch({ vm: { status: () => f.json(200, {}) } });
+  await assert.rejects(core.readStatus(shapeless.fetchFn, entry()), /^Error: status: the node answered 200$/);
+  const html = () => ({ ok: false, status: 429, json: async () => JSON.parse("<html>Too Many Requests</html>") });
+  const busy = f.fakeFetch({ vm: { status: html } });
+  await assert.rejects(core.readStatus(busy.fetchFn, entry()), /^Error: status: the node answered 429$/);
+});
+
 test("a view the node refuses throws with the node's reason", async () => {
   const net = f.fakeFetch({ vm: { status: () => f.json(200, { data: { data: { returnCode: "UserError", returnMessage: "function not found" } } }) } });
   await assert.rejects(core.readStatus(net.fetchFn, entry()), /status: function not found/);

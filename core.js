@@ -509,6 +509,9 @@
     function stale() {
       return o.current() !== followed;
     }
+    function done(at) {
+      return { phase: "done", amount: amount, hash: hash, at: at };
+    }
     async function verdict() {
       if (!hash) return null;
       var record;
@@ -517,7 +520,7 @@
       } catch (error) {
         record = { status: "pending" };
       }
-      if (record.status === "success") return { phase: "done", amount: amount, hash: hash, at: record.at || o.now() };
+      if (record.status === "success") return done(record.at || o.now());
       if (record.status === "failed") return { phase: "failed", amount: amount, hash: hash, reason: record.reason };
       return null;
     }
@@ -542,14 +545,19 @@
         if (await decided(await verdict())) return;
       }
     }
-    if (await decided((await claimedOnChain()) ? { phase: "done", amount: amount, hash: hash, at: o.now() } : null)) return;
+    // The contract's own record decides next: claimed, or not confirmed yet. The check that the claim was not replaced
+    // and the update follow the read with no wait between them.
+    var claimed = await claimedOnChain();
     if (stale()) return;
+    if (claimed) return o.update(done(o.now()));
     followed = { phase: "unconfirmed", amount: amount, hash: hash };
     await o.update(followed);
     for (;;) {
       await o.sleep(o.recheckMs);
       if (await decided(await verdict())) return;
-      if (await decided((await claimedOnChain()) ? { phase: "done", amount: amount, hash: hash, at: o.now() } : null)) return;
+      claimed = await claimedOnChain();
+      if (stale()) return;
+      if (claimed) return o.update(done(o.now()));
     }
   }
 
@@ -602,7 +610,9 @@
   // What is still to claim, read alone after a claim: the other three views of the sealed list cannot change.
   async function readStillOwed(fetchFn, entry) {
     var rows = await vmQuery(fetchFn, entry.node, entry.contract, "stillOwed", []);
-    return u64Of(rows[0] || []);
+    // An answer without a value is no figure: the page keeps the one it read before rather than show 0.
+    if (rows.length < 1) throw new Error("stillOwed: the node returned no value");
+    return u64Of(rows[0]);
   }
 
   async function readTransaction(fetchFn, entry, hash) {
