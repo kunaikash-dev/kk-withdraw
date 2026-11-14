@@ -53,6 +53,9 @@ test("before the status is read: loading", () => {
 test("a status that could not be read, or a state the page does not know: unreadable", () => {
   assert.equal(state(base({ status: { error: "status: the node answered 502" } })), "unreadable");
   assert.equal(state(base({ status: status(5n, 0n) })), "unreadable");
+  const vm = vmOf(base({ status: { error: "status: the node answered 502" }, sealed: null }));
+  assert.equal(vm.stateText, "Not readable");
+  assert.equal(vm.stateColor, "#ff6b8a");
 });
 
 test("#closing, #frozen and #veto come from the contract's state and veto end, whatever the wallet", () => {

@@ -159,7 +159,7 @@
       var timer = setTimeout(function () {
         controller.abort(new Error("no answer within " + ms / 1000 + " seconds"));
       }, ms);
-      var options = Object.assign({}, init || {}, { signal: controller.signal });
+      var options = Object.assign({}, init, { signal: controller.signal });
       return Promise.resolve()
         .then(function () { return fetchFn(url, options); })
         .finally(function () { clearTimeout(timer); });
@@ -959,7 +959,7 @@
   function announceOf(vm) {
     switch (vm.card) {
       case "loading": return "Reading the contract";
-      case "notyet": return vm.nyTitle || "";
+      case "notyet": return vm.nyTitle;
       case "nowallet": return "Klever Wallet not found";
       case "connect": return "Withdraw your final balance";
       case "balance": return "Your final balance is " + vm.amount + " " + vm.token;
@@ -967,7 +967,7 @@
       case "done": return vm.doneTitle;
       case "none": return "This address has no final balance";
       case "error": return vm.errTitle;
-      default: return vm.badTitle || "";
+      default: return vm.badTitle;
     }
   }
 

@@ -27,6 +27,10 @@ test("a request answered in time passes through with its method and body, and a 
   assert.equal(net.calls[0].init.method, "POST");
   assert.deepEqual(net.calls[0].body, { ScAddress: f.CONTRACT, FuncName: "status", Args: [] });
   assert.ok(net.calls[0].init.signal instanceof AbortSignal);
+  const url = f.API + "/v1.0/assets/" + f.TOKEN;
+  const api = f.fakeFetch({ get: { [url]: f.json(200, { data: { asset: { precision: 6 } } }) } });
+  assert.equal(await core.readPrecision(core.timedFetch(api.fetchFn, 1000), entry()), 6);
+  assert.ok(api.calls[0].init.signal instanceof AbortSignal, "a read without options of its own gets the signal too");
 });
 
 test("a page inside another page's frame counts as framed, and so does one whose top cannot be compared", () => {
