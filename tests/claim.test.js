@@ -131,6 +131,46 @@ test("a broadcast without a transaction hash is failed", async () => {
   assert.equal(outcome.phase, "failed");
 });
 
+const built = (calls) => kinds(calls).filter((kind) => kind === "build" || kind === "sign" || kind === "broadcast");
+
+test("a wallet that cannot connect at the moment of the claim gives failed with its reason, and nothing is built", async () => {
+  const player = f.address(7);
+  const wallet = f.fakeHost({ klv: Number(needed()), address: player });
+  wallet.surface.initialize = async () => {
+    throw new Error("Klever Wallet is locked");
+  };
+  const outcome = await core.runClaim({ host: wallet.host, entry: entry(), foreign: false, confirmed: false, address: player, fetchFn: f.fakeFetch({}).fetchFn });
+  assert.deepEqual(outcome, { phase: "failed", reason: "Klever Wallet is locked" });
+  assert.deepEqual(built(wallet.calls), []);
+});
+
+test("a balance that cannot be read, in the wallet or at the fee pool, gives failed with its reason, and nothing is built", async () => {
+  const player = f.address(7);
+  const wallet = f.fakeHost({ klv: Number(needed()), address: player });
+  wallet.surface.getBalance = async () => {
+    throw new Error("the wallet could not read its balance");
+  };
+  let outcome = await core.runClaim({ host: wallet.host, entry: entry(), foreign: false, confirmed: false, address: player, fetchFn: f.fakeFetch({}).fetchFn });
+  assert.deepEqual(outcome, { phase: "failed", reason: "the wallet could not read its balance" });
+  assert.deepEqual(built(wallet.calls), []);
+  const short = f.fakeHost({ klv: 0, play: 1000000, address: player });
+  const net = f.fakeFetch({ get: { [f.API + "/v1.0/assets/pool/" + f.TOKEN]: f.json(503, { error: "unavailable" }) } });
+  outcome = await core.runClaim({ host: short.host, entry: entry(), foreign: false, confirmed: false, address: player, fetchFn: net.fetchFn });
+  assert.deepEqual(outcome, { phase: "failed", reason: "the fee pool answered 503" });
+  assert.deepEqual(built(short.calls), []);
+});
+
+test("a broadcast that fails gives failed with its reason, after the one signature", async () => {
+  const player = f.address(7);
+  const wallet = f.fakeHost({ klv: Number(needed()), address: player });
+  wallet.surface.broadcastTransactions = async () => {
+    throw new Error("the node did not accept the transaction");
+  };
+  const outcome = await core.runClaim({ host: wallet.host, entry: entry(), foreign: false, confirmed: false, address: player, fetchFn: f.fakeFetch({}).fetchFn });
+  assert.deepEqual(outcome, { phase: "failed", reason: "the node did not accept the transaction" });
+  assert.deepEqual(built(wallet.calls), ["build", "sign"]);
+});
+
 test("an account without the token counts as holding none of it", async () => {
   const wallet = f.fakeHost({ klv: 5, play: 0 });
   assert.deepEqual(await core.walletFunds(wallet.surface, f.TOKEN), { klv: 5n, play: 0n });

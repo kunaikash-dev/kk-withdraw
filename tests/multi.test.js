@@ -8,8 +8,8 @@ const { core } = f;
 
 const SECOND = f.address(11);
 const THIRD = f.address(12);
-const FREEZE = Date.UTC(2026, 10, 23, 16, 0);
-const SEAL = Date.UTC(2026, 10, 24, 18, 30);
+const FREEZE = Date.UTC(2030, 10, 23, 16, 0);
+const SEAL = Date.UTC(2030, 10, 24, 18, 30);
 const VETO_END = SEAL + 86400000;
 const seconds = (ms) => BigInt(ms / 1000);
 const status = (state, vetoEnds) => ({ state, freezeAt: seconds(FREEZE), vetoEnds, paused: false, protocol: 6n });
@@ -28,12 +28,12 @@ const LISTS = [
 ];
 const player = () => f.address(7);
 
-// The plate's demo: three testnet contracts, closed in Nov 2026, Mar 2027 and Aug 2027.
+// The plate's demo: three testnet contracts, closed in Nov 2030, Mar 2031 and Aug 2031.
 function threeRaw() {
   const raw = f.goodRaw();
   const first = raw.contracts[f.CONTRACT];
-  raw.contracts[SECOND] = Object.assign({}, first, { contract: SECOND, name: "Testnet 2", closed: "2027-03" });
-  raw.contracts[THIRD] = Object.assign({}, first, { contract: THIRD, name: "Testnet 3", closed: "2027-08" });
+  raw.contracts[SECOND] = Object.assign({}, first, { contract: SECOND, name: "Testnet 2", closed: "2031-03" });
+  raw.contracts[THIRD] = Object.assign({}, first, { contract: THIRD, name: "Testnet 3", closed: "2031-08" });
   return raw;
 }
 
@@ -63,7 +63,7 @@ function three(over) {
     wallet: { present: true, asked: o.connected, address: o.connected ? player() : null },
     note: "",
     copied: { contract: false, hash: false },
-    now: Date.UTC(2026, 10, 27, 9, 0),
+    now: Date.UTC(2030, 10, 27, 9, 0),
   };
 }
 
@@ -71,12 +71,12 @@ test("the config lists every closed contract in its file order, each with its na
   const config = core.validateConfig(threeRaw());
   assert.deepEqual(config.order, [f.CONTRACT, SECOND, THIRD]);
   assert.deepEqual(config.order.map((key) => [config.contracts[key].name, config.contracts[key].closed]), [
-    ["Testnet 1", "2026-11"],
-    ["Testnet 2", "2027-03"],
-    ["Testnet 3", "2027-08"],
+    ["Testnet 1", "2030-11"],
+    ["Testnet 2", "2031-03"],
+    ["Testnet 3", "2031-08"],
   ]);
-  assert.equal(core.closedText("2026-11"), "closed Nov 2026");
-  assert.equal(core.closedText("2027-08"), "closed Aug 2027");
+  assert.equal(core.closedText("2030-11"), "closed Nov 2030");
+  assert.equal(core.closedText("2031-08"), "closed Aug 2031");
   const real = core.validateConfig(f.realConfig());
   assert.deepEqual(real.order, [f.CONTRACT]);
   assert.equal(typeof real.contracts[f.CONTRACT].name, "string");
@@ -92,7 +92,7 @@ test("a contract without a name, with a name another contract has, or without a 
   let raw = threeRaw();
   raw.contracts[THIRD].name = "Testnet 1";
   refused(raw, /name Testnet 1 is used twice/);
-  for (const closed of [undefined, null, "2027-3", "2027-13", "2027-00", "Mar 2027", "2027-03-01"]) {
+  for (const closed of [undefined, null, "2031-3", "2031-13", "2031-00", "Mar 2031", "2031-03-01"]) {
     raw = threeRaw();
     raw.contracts[SECOND].closed = closed;
     refused(raw, /closed/);
@@ -198,8 +198,8 @@ test("#balance shows the selected contract, and under it the other closed contra
   assert.equal(vm.claimLabel, "Withdraw 120.000000 TKUNAI");
   assert.equal(vm.showOthers, true);
   assert.deepEqual(vm.others, [
-    { index: 1, name: "Testnet 2", sub: "closed Mar 2027", can: true, label: "Withdraw 35.500000 TKUNAI" },
-    { index: 2, name: "Testnet 3", sub: "closed Aug 2027", can: false, label: "Nothing to claim" },
+    { index: 1, name: "Testnet 2", sub: "closed Mar 2031", can: true, label: "Withdraw 35.500000 TKUNAI" },
+    { index: 2, name: "Testnet 3", sub: "closed Aug 2031", can: false, label: "Nothing to claim" },
   ]);
 });
 
@@ -226,9 +226,9 @@ test("the selector lists every closed contract and selects what the two panels d
   let vm = core.viewModel(three({ finals: [owed(120000000), owed(35500000), NOTHING] }));
   assert.equal(vm.showTabs, true);
   assert.deepEqual(vm.tabs, [
-    { index: 0, name: "Testnet 1", sub: "closed Nov 2026", on: true },
-    { index: 1, name: "Testnet 2", sub: "closed Mar 2027", on: false },
-    { index: 2, name: "Testnet 3", sub: "closed Aug 2027", on: false },
+    { index: 0, name: "Testnet 1", sub: "closed Nov 2030", on: true },
+    { index: 1, name: "Testnet 2", sub: "closed Mar 2031", on: false },
+    { index: 2, name: "Testnet 3", sub: "closed Aug 2031", on: false },
   ]);
   assert.equal(vm.pName, "Testnet 1");
   // The third holds nothing for this address: the panels describe it, the card stays on a balance.
@@ -292,7 +292,7 @@ test("a contract that is not sealed yet shows its closing, frozen or 24-hour sta
   assert.equal(vm.stateText, "Frozen");
   vm = core.viewModel(three({ finals: [owed(120000000), NOTHING, null], statuses: [SEALED, VETO, FROZEN], selected: 1 }));
   assert.equal(vm.state, "veto");
-  assert.equal(vm.nyTitle, "Claims open on 25 Nov 2026, 18:30 UTC");
+  assert.equal(vm.nyTitle, "Claims open on 25 Nov 2030, 18:30 UTC");
   assert.equal(vm.stateText, "Sealed, 24-hour check");
   assert.equal(vm.listShown, true);
 });

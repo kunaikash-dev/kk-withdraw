@@ -16,9 +16,9 @@ test("amounts are written in full at the token's precision, grouped as on the pl
 });
 
 test("dates are written in UTC as on the plate", () => {
-  assert.equal(core.formatUtc(Date.UTC(2026, 10, 23, 16, 0)), "23 Nov 2026, 16:00 UTC");
-  assert.equal(core.formatUtc(Date.UTC(2026, 11, 1, 9, 5, 59)), "1 Dec 2026, 09:05 UTC");
-  assert.equal(core.formatUtc(Date.UTC(2027, 0, 9, 0, 0)), "9 Jan 2027, 00:00 UTC");
+  assert.equal(core.formatUtc(Date.UTC(2030, 10, 23, 16, 0)), "23 Nov 2030, 16:00 UTC");
+  assert.equal(core.formatUtc(Date.UTC(2030, 11, 1, 9, 5, 59)), "1 Dec 2030, 09:05 UTC");
+  assert.equal(core.formatUtc(Date.UTC(2031, 0, 9, 0, 0)), "9 Jan 2031, 00:00 UTC");
 });
 
 test("a countdown is days, then hours, minutes and seconds", () => {

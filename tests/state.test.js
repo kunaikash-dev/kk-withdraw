@@ -4,8 +4,8 @@ const assert = require("node:assert/strict");
 const f = require("./fakes.js");
 const { core } = f;
 
-const FREEZE = Date.UTC(2026, 10, 23, 16, 0);
-const SEAL = Date.UTC(2026, 10, 24, 18, 30);
+const FREEZE = Date.UTC(2030, 10, 23, 16, 0);
+const SEAL = Date.UTC(2030, 10, 24, 18, 30);
 const VETO_END = SEAL + 86400000;
 const seconds = (ms) => BigInt(ms / 1000);
 const status = (state, vetoEnds) => ({ state, freezeAt: seconds(FREEZE), vetoEnds, paused: false, protocol: 6n });
@@ -31,7 +31,7 @@ function base(over) {
       claim: null,
       note: "",
       copied: { contract: false, hash: false },
-      now: Date.UTC(2026, 10, 27, 9, 0),
+      now: Date.UTC(2030, 10, 27, 9, 0),
     },
     over
   );
@@ -137,7 +137,7 @@ test("#balance: the amount in full, the seal time, and the button with the amoun
   assert.equal(vm.card, "balance");
   assert.equal(vm.amount, "120.000000");
   assert.equal(vm.token, "TKUNAI");
-  assert.equal(vm.sealText, "24 Nov 2026, 18:30 UTC");
+  assert.equal(vm.sealText, "24 Nov 2030, 18:30 UTC");
   assert.equal(vm.claimLabel, "Withdraw 120.000000 TKUNAI");
   assert.equal(vm.addrShort, player().slice(0, 7) + "…" + player().slice(-4));
   assert.equal(vm.claimDisabled, false);
@@ -155,19 +155,34 @@ test("#pending: approve first, then wait for the network", () => {
 });
 
 test("#done: the amount, the transaction and its time, and the KleverScan link", () => {
-  const vm = vmOf(connected({ known: true, amount: 120000000n, claimed: true }, { phase: "done", amount: 120000000n, hash: f.TX_HASH, at: Date.UTC(2026, 10, 27, 9, 14) }));
+  const vm = vmOf(connected({ known: true, amount: 120000000n, claimed: true }, { phase: "done", amount: 120000000n, hash: f.TX_HASH, at: Date.UTC(2030, 10, 27, 9, 14) }));
   assert.equal(vm.card, "done");
   assert.equal(vm.doneTitle, "120.000000 TKUNAI is in your wallet");
   assert.equal(vm.txShort, "7f3c9a…b21e04");
-  assert.equal(vm.doneText, "27 Nov 2026, 09:14 UTC");
+  assert.equal(vm.doneText, "27 Nov 2030, 09:14 UTC");
   assert.equal(vm.explorerHref, "https://testnet.kleverscan.org/transaction/" + f.TX_HASH);
 });
 
+test("#open: the casino is still open, so the page sends the player to the casino site's withdraw screen, with no clock", () => {
+  const vm = vmOf(base({ status: OPEN, sealed: null }));
+  assert.equal(vm.card, "notyet");
+  assert.equal(vm.nyCap, "KunaiKash is open");
+  assert.equal(vm.nyTitle, "Withdraw on the casino site");
+  assert.equal(vm.nyLine, "The casino is open, so its site pays out as usual. This page is for after a close: once the final balances are sealed on chain, you claim yours here.");
+  assert.equal(vm.nyHasClock, false);
+  assert.equal(vm.nyHasSite, true);
+  assert.equal(vm.siteHref, "https://play.test.kunaikash.com/withdraw");
+  assert.equal(vm.stateText, "Open");
+  assert.equal(vm.stateColor, "#fbbf24");
+  assert.equal(vm.listNotYet, true);
+  assert.equal(vm.listShown, false);
+});
+
 test("#closing: until the freeze, a countdown, and the link to the casino site's withdraw screen", () => {
-  const vm = vmOf(base({ status: CLOSING, sealed: null, now: Date.UTC(2026, 10, 21, 8, 47) }));
+  const vm = vmOf(base({ status: CLOSING, sealed: null, now: Date.UTC(2030, 10, 21, 8, 47) }));
   assert.equal(vm.card, "notyet");
   assert.equal(vm.nyCap, "KunaiKash is closing");
-  assert.equal(vm.nyTitle, "Withdraw on the casino site until 23 Nov 2026, 16:00 UTC");
+  assert.equal(vm.nyTitle, "Withdraw on the casino site until 23 Nov 2030, 16:00 UTC");
   assert.equal(vm.nyClockLabel, "Site withdrawals stop in");
   assert.equal(vm.nyClock, "2 d 07:13:00");
   assert.equal(vm.nyHasSite, true);
@@ -178,21 +193,21 @@ test("#closing: until the freeze, a countdown, and the link to the casino site's
 });
 
 test("#frozen: when the site stopped, and no link", () => {
-  const vm = vmOf(base({ status: FROZEN, sealed: null, now: Date.UTC(2026, 10, 23, 17, 40) }));
+  const vm = vmOf(base({ status: FROZEN, sealed: null, now: Date.UTC(2030, 10, 23, 17, 40) }));
   assert.equal(vm.nyCap, "KunaiKash is closed");
   assert.equal(vm.nyTitle, "Final balances are being sealed");
-  assert.match(vm.nyLine, /^Withdrawals through the site stopped on 23 Nov 2026, 16:00 UTC\./);
+  assert.match(vm.nyLine, /^Withdrawals through the site stopped on 23 Nov 2030, 16:00 UTC\./);
   assert.equal(vm.nyClockLabel, "Stopped");
-  assert.equal(vm.nyClock, "23 Nov 2026, 16:00 UTC");
+  assert.equal(vm.nyClock, "23 Nov 2030, 16:00 UTC");
   assert.equal(vm.nyHasSite, false);
   assert.equal(vm.stateText, "Frozen");
   assert.equal(vm.listNotYet, true);
 });
 
 test("#veto: claims open at the veto end, a countdown, and the sealed list already shown", () => {
-  const vm = vmOf(base({ status: VETO, sealed: Object.assign({}, LIST, { still: LIST.total }), now: Date.UTC(2026, 10, 24, 19, 12) }));
+  const vm = vmOf(base({ status: VETO, sealed: Object.assign({}, LIST, { still: LIST.total }), now: Date.UTC(2030, 10, 24, 19, 12) }));
   assert.equal(vm.nyCap, "Final balances sealed");
-  assert.equal(vm.nyTitle, "Claims open on 25 Nov 2026, 18:30 UTC");
+  assert.equal(vm.nyTitle, "Claims open on 25 Nov 2030, 18:30 UTC");
   assert.equal(vm.nyClockLabel, "Claims open in");
   assert.equal(vm.nyClock, "23:18:00");
   assert.equal(vm.nyHasSite, false);

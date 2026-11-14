@@ -129,6 +129,10 @@ If that contract uses another play token, set `token` and `precision` to it. If 
 `mainnet` and `node` and `api` to the mainnet ones above. Set `default` to the contract a visitor should see first
 before connecting. `npm test` checks the file.
 
+One guard waits for that moment: in `core.js`, `otherRow` offers no Withdraw button for a contract whose precision is
+not known yet. Only a contract named in the link lacks a precision until it is read, and such a contract is always alone
+on the page, so the guard has no test while the list holds one contract. Add its test together with the second entry.
+
 Before that entry exists, the page already works for the new contract through the link (below):
 `?contract=<new contract address>&token=TKUNAI-125X&network=testnet`.
 

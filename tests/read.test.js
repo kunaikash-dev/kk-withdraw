@@ -49,6 +49,17 @@ test("the transaction is read at the entry's API: success with its time, fail wi
   assert.deepEqual(await core.readTransaction(net.fetchFn, entry(), f.TX_HASH), { status: "pending" });
 });
 
+test("a transaction the network refused is failed whether the API says fail or failed, and names a code only when it has one; another status stays pending; a success without a time has none", async () => {
+  const url = f.API + "/v1.0/transaction/" + f.TX_HASH;
+  const answering = (transaction) => f.fakeFetch({ get: { [url]: f.json(200, { data: { transaction } }) } }).fetchFn;
+  const read = (transaction) => core.readTransaction(answering(Object.assign({ hash: f.TX_HASH }, transaction)), entry(), f.TX_HASH);
+  assert.deepEqual(await read({ status: "failed" }), { status: "failed", reason: "The network refused the transaction." });
+  assert.deepEqual(await read({ status: "fail", resultCode: "" }), { status: "failed", reason: "The network refused the transaction." });
+  assert.deepEqual(await read({ status: "failed", resultCode: "ReturnCodeUserError" }), { status: "failed", reason: "The network refused the transaction (ReturnCodeUserError)." });
+  assert.deepEqual(await read({ status: "pending" }), { status: "pending" });
+  assert.deepEqual(await read({ status: "success" }), { status: "success", at: null });
+});
+
 test("the precision of a token outside the list is read from the API", async () => {
   const url = f.API + "/v1.0/assets/" + f.TOKEN;
   const net = f.fakeFetch({ get: { [url]: f.json(200, { data: { asset: { assetId: f.TOKEN, precision: 6 } } }) } });
