@@ -225,14 +225,20 @@
     return reading;
   }
 
-  // One contract again, once its countdown has run out: its status alone, and the address's balance once claims are
-  // open and it was not read yet; the sealed list cannot change at a deadline. A read that fails keeps the status read
-  // before it, so the next tick tries again.
+  // One contract again, once its countdown has run out: one status request. A seal cancelled or sealed again since (its
+  // veto end changed) makes the sealed list and the balance read before stale, so both are read anew; otherwise the
+  // balance is read only when there is a list it was not read for. A read that fails keeps the status before it, so the
+  // next tick tries again.
   async function readOne(contract) {
     var statuses = await K.readStatuses(fetchFn, [contract]);
-    contract.status = K.keptStatus(contract.status, statuses[0]);
+    var next = K.afterReread(contract.status, statuses[0], contract.final);
+    contract.status = next.status;
+    if (next.stale) {
+      contract.sealed = null;
+      contract.final = null;
+    }
     if (contract === contractAt(model.selected)) await ensureSealed(contract);
-    if (K.phaseOf(contract.status) === "sealed" && (!contract.final || contract.final.error)) await readFinalOf(contract);
+    if (next.readFinal) await readFinalOf(contract);
     render();
   }
 

@@ -32,8 +32,9 @@ the casino site; once they are sealed, it connects the wallet and offers the cla
 | a seal in its 24-hour veto window | Claims open at the end of the window, with a countdown. The sealed list is already shown. |
 | sealed | Connect Klever Wallet; then the final balance of that address and one button to withdraw it in full. |
 
-After the button: approve it in the wallet, wait for the network, done (with the transaction and the time the network
-confirmed it; when the contract's own record is what showed it, the time the page saw that). Cancelled in the wallet,
+After the button: approve it in the wallet, wait for the network, done (with the transaction when the page has its
+hash, and the time the network confirmed it; when the contract's own record is what showed it, the time the page saw
+that). Cancelled in the wallet,
 or refused by the network: the button comes back ("Try again"), the balance is untouched, and the line under the card
 says why (for example that the wallet holds too little for the fee). Sent but not confirmed within two minutes, or sent
 by a wallet that gave no transaction hash back: the page says so, links the transaction on KleverScan when it has its
@@ -55,7 +56,8 @@ balance (`finalOf`) in every contract that has a sealed list (in its 24-hour che
 - Under the Withdraw button, "In the other closed contracts" lists every other contract: a Withdraw button with the
   amount where the address holds a balance (it selects that contract), "Nothing to claim" where it holds none, the
   contract's state (Open, Closing or Frozen; Paused or Closing, paused during a pause) where there is no sealed list
-  yet, and "Reading" while a balance's token precision is still being read.
+  yet, "Reading" while its status or the balance is still being read, and "Not readable" when either could not be
+  read.
 - "Nothing to claim" is shown only when no contract holds a balance for the address, and only once every contract
   was read.
 - In the right column, "Closed contracts" selects the contract the two panels below describe: its state, address,
@@ -184,9 +186,10 @@ built, and the line under the card says:
 After the broadcast the page asks the API for the transaction (`GET <api>/v1.0/transaction/<hash>?withResults=true`)
 every 6 seconds until it says `success` or `fail`, for two minutes by the clock. If neither has come by then and
 `finalOf` does not read claimed either, the claim is not confirmed yet: the page links the transaction on KleverScan,
-offers no Try again, and asks the API and `finalOf` again every 30 seconds until one of them decides. A wallet that
-gives no usable transaction hash back may still have sent the claim: it is not confirmed yet from the start, and
-`finalOf` alone decides it. After a claim the page reads the balance again, and of the sealed list only `stillOwed`.
+offers no Try again, and asks the API and `finalOf` again every 30 seconds until one of them decides. A broadcast the
+node refuses (an answer with an error and no hash) sent nothing: the claim failed, the line under the card gives the
+node's reason, and Try again is safe. A wallet that gives neither a usable hash nor a refusal back may still have sent
+the claim: it is not confirmed yet from the start, and `finalOf` alone decides it. After a claim the page reads the balance again, and of the sealed list only `stillOwed`.
 
 ## The contract's views the page reads
 
@@ -196,7 +199,8 @@ panels show. Every request, to `contracts.json`, the node or the API, gives up a
 answer included; a contract that could not be read shows why, with Try again. The public node and API allow about ten
 requests a minute per address, so an answer of 429 (too many requests) is asked again after 5, 10 and 20 seconds, and
 when a countdown runs out the page reads only the contract's status again (every 30 seconds until it changes, keeping
-the countdown when a read fails), plus `finalOf` once claims open if it was not read yet.
+the countdown when a read fails), plus `finalOf` when there is a list it was not read for. A seal that was cancelled or
+sealed again since (its veto end changed) has its list and the balance read anew.
 
 | View | For |
 |---|---|

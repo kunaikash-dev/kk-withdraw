@@ -64,7 +64,14 @@ test("page.js builds every request with the timeout and the 429 waits, follows a
   assert.equal((text.match(/window\.fetch\(/g) || []).length, 1, "no request goes around fetchFn");
   assert.match(text, /if \(claimOnItsWay\(\)\) return;/);
   assert.match(text, /return model\.contracts\.some\(function \(contract\) \{ return K\.onItsWay\(contract\.claim\); \}\);/);
-  assert.match(text, /await K\.followClaim\(\{[\s\S]*?current: function \(\) \{ return contract\.claim; \},\n {6}update: function \(next\) \{ return showClaim\(contract, next\); \},/);
+  assert.match(text, /await K\.followClaim\(\{[\s\S]*?\n {6}claim: contract\.claim,\n {6}current: function \(\) \{ return contract\.claim; \},\n {6}update: function \(next\) \{ return showClaim\(contract, next\); \},/);
+});
+
+test("page.js rereads a contract at its deadline through afterReread, and drops the list and the balance of a changed seal", () => {
+  assert.match(
+    page(),
+    /var next = K\.afterReread\(contract\.status, statuses\[0\], contract\.final\);\n {4}contract\.status = next\.status;\n {4}if \(next\.stale\) \{\n {6}contract\.sealed = null;\n {6}contract\.final = null;\n {4}\}\n {4}if \(contract === contractAt\(model\.selected\)\) await ensureSealed\(contract\);\n {4}if \(next\.readFinal\) await readFinalOf\(contract\);/
+  );
 });
 
 test("a page inside another page's frame counts as framed, and so does one whose top cannot be compared", () => {

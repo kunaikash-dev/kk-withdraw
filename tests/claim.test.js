@@ -133,6 +133,14 @@ test("a broadcast without a usable transaction hash is followed through finalOf,
   }
 });
 
+test("a broadcast the node refuses sent nothing: failed with the node's reason, so Try again is safe", async () => {
+  const player = f.address(7);
+  const wallet = f.fakeHost({ klv: Number(needed()), address: player });
+  wallet.surface.broadcastTransactions = async () => ({ data: null, error: "validation error: invalid transaction 0: insufficient funds", code: "internal_issue" });
+  const outcome = await core.runClaim({ host: wallet.host, entry: entry(), foreign: false, confirmed: false, address: player, fetchFn: f.fakeFetch({}).fetchFn });
+  assert.deepEqual(outcome, { phase: "failed", reason: "The network refused the transaction: validation error: invalid transaction 0: insufficient funds" });
+});
+
 const built = (calls) => kinds(calls).filter((kind) => kind === "build" || kind === "sign" || kind === "broadcast");
 
 test("a wallet that cannot connect at the moment of the claim gives failed with its reason, and nothing is built", async () => {

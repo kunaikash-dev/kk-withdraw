@@ -490,8 +490,13 @@
       return { phase: "failed", reason: messageOf(error) };
     }
     var hash = answer && answer.data && answer.data.txsHashes && answer.data.txsHashes[0];
-    // A broadcast without a usable hash may still have sent the claim: it is followed through finalOf, never retried.
-    if (typeof hash !== "string" || !/^[0-9a-fA-F]{64}$/.test(hash)) return { phase: "waiting", hash: null };
+    if (typeof hash !== "string" || !/^[0-9a-fA-F]{64}$/.test(hash)) {
+      // The node refused it at the broadcast: nothing entered the pool, so a second try is safe.
+      var refusal = answer && typeof answer.error === "string" ? answer.error.trim() : "";
+      if (refusal) return { phase: "failed", reason: "The network refused the transaction: " + refusal };
+      // Neither a hash nor a refusal: the claim may still have been sent. It is followed through finalOf, never retried.
+      return { phase: "waiting", hash: null };
+    }
     return { phase: "waiting", hash: hash.toLowerCase() };
   }
 
@@ -501,7 +506,8 @@
   // The API is asked about the transaction every pollMs for waitMs by the clock. Without a verdict by then, and with
   // finalOf not reading claimed either, the claim is not confirmed yet: no Try again, and the API and finalOf are asked
   // again every recheckMs until one of them decides. A claim without a hash is not confirmed yet from the start, and
-  // finalOf alone decides it. Following stops as soon as the page holds another claim (another address connected).
+  // finalOf alone decides it. Following stops as soon as the page holds another claim (another address connected), so
+  // o.claim must be the very object o.current() returns while that claim is the page's.
   async function followClaim(o) {
     var amount = o.claim.amount;
     var hash = o.claim.hash || null;
@@ -750,6 +756,19 @@
     return fresh && fresh.error && previous && !previous.error ? previous : fresh;
   }
 
+  // What a re-read at a deadline means for what the page holds: the status to keep (a failed read keeps the one before
+  // it); whether the sealed list and the balance read before belong to another seal (a cancelled seal sets the veto end
+  // to 0 and every new seal sets a new one, so after a seal a changed veto end makes both stale); and whether the
+  // balance is to be read (there is a list, and the balance was not read for it or its read failed).
+  function afterReread(previous, fresh, final) {
+    var status = keptStatus(previous, fresh);
+    var known = !!previous && !previous.error && !!status && !status.error;
+    var stale = known && previous.vetoEnds > 0n && status.vetoEnds !== previous.vetoEnds;
+    var phase = phaseOf(status);
+    var listed = phase === "veto" || phase === "sealed";
+    return { status: status, stale: stale, readFinal: listed && (stale || !final || !!final.error) };
+  }
+
   function phaseOf(status) {
     if (!status || status.error || typeof status.state !== "bigint") return "unknown";
     if (status.state === STATE_SEALED) return "sealed";
@@ -995,6 +1014,8 @@
     vm.explorerHref = claim && claim.hash ? entry.explorer + "/transaction/" + claim.hash : null;
     // A claim sent but not confirmed within two minutes links its transaction and offers no Try again.
     vm.pendingLink = unconfirmed && !!vm.explorerHref;
+    // A claim that finalOf decided without a hash has no transaction to show or link.
+    vm.hasTx = !!vm.explorerHref;
 
     var ny = notYet(phase, status, s.now, freezeText, entry);
     Object.keys(ny).forEach(function (key) { vm[key] = ny[key]; });
@@ -1130,6 +1151,7 @@
     followClaim: followClaim,
     readStillOwed: readStillOwed,
     keptStatus: keptStatus,
+    afterReread: afterReread,
     isFramed: isFramed,
     onItsWay: onItsWay,
     groupedAddress: groupedAddress,

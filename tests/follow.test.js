@@ -18,7 +18,7 @@ const TWO_MINUTES_PENDING = Array(20).fill(PENDING);
 // answer of its own. The last of each repeats. onSleep(t, replace) runs after each wait and onFinal(n, replace) at the
 // n-th finalOf read; replace() makes the page hold another claim.
 function following(answers, options) {
-  const o = Object.assign({ hash: f.TX_HASH, onSleep: null, onFinal: null }, options);
+  const o = Object.assign({ hash: f.TX_HASH, onSleep: null, onFinal: null, lookMs: 0 }, options);
   let t = 0;
   const looks = { tx: 0, final: 0 };
   const updates = [];
@@ -32,7 +32,13 @@ function following(answers, options) {
         return typeof answer === "function" ? answer() : f.vmOk([f.flag(true), f.u64(120000000), f.flag(answer)]);
       },
     },
-    get: { [TX_URL]: () => pick(answers.tx || [PENDING], looks.tx++)() },
+    // lookMs: how long one look at the transaction takes on the fake clock.
+    get: {
+      [TX_URL]: () => {
+        t += o.lookMs;
+        return pick(answers.tx || [PENDING], looks.tx++)();
+      },
+    },
   });
   const claim = { phase: "waiting", amount: 120000000n, hash: o.hash };
   let current = claim;
@@ -88,6 +94,16 @@ test("no verdict within two minutes and finalOf not claimed: not confirmed yet, 
     ]
   );
   assert.equal(h.looks.tx, 22, "twenty looks in the two minutes, then one every thirty seconds");
+});
+
+test("the two minutes are measured by the clock: looks that take long make fewer of them", { timeout: 5000 }, async () => {
+  const h = following({ tx: [PENDING], claimed: [false] }, { lookMs: 15000, onSleep: (t, replace) => t > 126000 && replace() });
+  await h.run();
+  assert.deepEqual(
+    h.updates.map((update) => [update.t, update.phase]),
+    [[126000, "unconfirmed"]],
+    "six looks of six seconds' wait and fifteen seconds' answer each"
+  );
 });
 
 test("no verdict within two minutes but finalOf reads claimed: done, at the time the page saw it", { timeout: 5000 }, async () => {

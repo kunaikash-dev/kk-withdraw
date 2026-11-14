@@ -89,6 +89,12 @@ test("the card is no live region; one hidden status line says which card is show
   assert.ok(css().includes(".wd-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}"));
 });
 
+test("the done card shows its transaction row and the KleverScan link only with a hash", () => {
+  const done = card("done");
+  assert.ok(done.includes('<div class="wd-row" data-show="hasTx"><span class="wd-k">Transaction</span>'));
+  assert.ok(done.includes('<a class="wd-sec" data-show="hasTx" data-href="explorerHref" target="_blank" rel="noopener">View on KleverScan</a>'));
+});
+
 test("the refusal inside a frame keeps the page's colours: light text and a light link on the dark page", () => {
   const sheet = css();
   assert.ok(sheet.includes(".wd-framed{margin:0;padding:24px 16px;font-family:'IBM Plex Sans',system-ui,sans-serif;font-size:15px;line-height:1.6;color:#dcd9ed}"));

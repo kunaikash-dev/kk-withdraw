@@ -242,6 +242,28 @@ test("a re-read that fails keeps the status read before it; a first read that fa
   assert.equal(core.keptStatus({ error: "status: an earlier read" }, failed), failed);
 });
 
+test("a re-read at a deadline: the same seal keeps its list and balance, a cancelled or new seal makes both stale", () => {
+  const OTHER_SEAL = status(3n, seconds(VETO_END + 3600000));
+  const CANCELLED = status(3n, 0n);
+  assert.deepEqual(core.afterReread(VETO, SEALED, OWED), { status: SEALED, stale: false, readFinal: false });
+  assert.deepEqual(core.afterReread(VETO, SEALED, null), { status: SEALED, stale: false, readFinal: true });
+  assert.deepEqual(core.afterReread(VETO, SEALED, { error: "finalOf: the node answered 502" }), { status: SEALED, stale: false, readFinal: true });
+  assert.deepEqual(core.afterReread(VETO, OTHER_SEAL, OWED), { status: OTHER_SEAL, stale: true, readFinal: true }, "sealed again");
+  assert.deepEqual(core.afterReread(VETO, CANCELLED, OWED), { status: CANCELLED, stale: true, readFinal: false }, "cancelled");
+  assert.deepEqual(core.afterReread(CLOSING, FROZEN, null), { status: FROZEN, stale: false, readFinal: false }, "the freeze");
+  const failed = { error: "status: no answer within 15 seconds" };
+  assert.deepEqual(core.afterReread(VETO, failed, OWED), { status: VETO, stale: false, readFinal: false }, "a failed read");
+});
+
+test("#done shows the transaction and its KleverScan link only when the page has its hash", () => {
+  const paid = { known: true, amount: 120000000n, claimed: true };
+  assert.equal(vmOf(connected(paid, { phase: "done", amount: 120000000n, hash: f.TX_HASH, at: 1 })).hasTx, true);
+  const untracked = vmOf(connected(paid, { phase: "done", amount: 120000000n, hash: null, at: 1 }));
+  assert.equal(untracked.card, "done");
+  assert.equal(untracked.hasTx, false);
+  assert.equal(untracked.explorerHref, null);
+});
+
 test("a claim that did not go through says why on the line under the plate's card", () => {
   let vm = vmOf(connected(OWED, { phase: "cancelled", amount: 120000000n, reason: "User rejected" }));
   assert.equal(vm.errTitle, "You did not approve it");
