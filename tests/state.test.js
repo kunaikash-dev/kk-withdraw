@@ -251,6 +251,7 @@ test("a re-read at a deadline: the same seal keeps its list and balance, a cance
   assert.deepEqual(core.afterReread(VETO, OTHER_SEAL, OWED), { status: OTHER_SEAL, stale: true, readFinal: true }, "sealed again");
   assert.deepEqual(core.afterReread(VETO, CANCELLED, OWED), { status: CANCELLED, stale: true, readFinal: false }, "cancelled");
   assert.deepEqual(core.afterReread(CLOSING, FROZEN, null), { status: FROZEN, stale: false, readFinal: false }, "the freeze");
+  assert.deepEqual(core.afterReread(CLOSING, VETO, null), { status: VETO, stale: false, readFinal: true }, "a first seal: nothing before it to drop");
   const failed = { error: "status: no answer within 15 seconds" };
   assert.deepEqual(core.afterReread(VETO, failed, OWED), { status: VETO, stale: false, readFinal: false }, "a failed read");
 });

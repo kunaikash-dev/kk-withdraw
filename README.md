@@ -199,8 +199,9 @@ panels show. Every request, to `contracts.json`, the node or the API, gives up a
 answer included; a contract that could not be read shows why, with Try again. The public node and API allow about ten
 requests a minute per address, so an answer of 429 (too many requests) is asked again after 5, 10 and 20 seconds, and
 when a countdown runs out the page reads only the contract's status again (every 30 seconds until it changes, keeping
-the countdown when a read fails), plus `finalOf` when there is a list it was not read for. A seal that was cancelled or
-sealed again since (its veto end changed) has its list and the balance read anew.
+the countdown when a read fails), plus `finalOf` when there is a list it was not read for. A seal sealed again since
+(its veto end changed) has its list and the balance read anew; a seal cancelled since drops both and shows the frozen
+state, which the page reads again only when it is reloaded.
 
 | View | For |
 |---|---|
