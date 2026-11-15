@@ -127,6 +127,14 @@ test("narrower than the plate's 390 px phone, the Withdraw label beside the logo
 test("narrower than the plate's 390 px phone, the big amount fits a seven-digit balance inside its card", () => {
   const narrow = /@media \(max-width:389px\)\{([\s\S]*?)\n\}/.exec(css());
   assert.ok(narrow, "style.css has rules for a screen narrower than the plate's phone");
-  assert.ok(narrow[1].includes(".wd-big{font-size:min(34px,calc((100vw - 64px) / 9.7))!important;overflow-wrap:anywhere}"));
+  assert.ok(narrow[1].includes(".wd-big{font-size:min(34px,calc((100vw - 66px) / 9.7))!important;overflow-wrap:anywhere}"));
   assert.match(html(), /<span class="num wd-big" data-text="amount" /);
+});
+
+// In two columns the left card is narrowest just past the switch at 901 px; there the big amount shrinks too, and
+// from about 974 px it keeps the plate's 44 px.
+test("in two columns, the big amount fits a seven-digit balance inside its card just past the switch at 901 px", () => {
+  const wide = /@media \(min-width:901px\)\{([\s\S]*?)\n\}/.exec(css());
+  assert.ok(wide, "style.css has rules for two columns");
+  assert.ok(wide[1].includes(".wd-big{font-size:min(44px,calc((100vw - 547px) / 9.7))!important;overflow-wrap:anywhere}"));
 });

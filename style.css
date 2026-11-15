@@ -64,10 +64,18 @@ button,a{font:inherit}
 .wd-tab[aria-selected="true"]{border:1px solid #8ea2ff;background:#1a2563;color:#fff}
 /* Narrower than the plate's 390 px phone: its bar needs every pixel of that width, so the Withdraw label beside the
    logo gives way and the bar stays on one line, the page without sideways scrolling, down to 300 px. The big amount
-   shrinks with the screen: the card's content is the screen minus 64 px (12 px of page and 20 px of card on each
-   side), and a seven-digit balance with six decimals is 16 characters of a font whose characters are 0.6 of its size
-   wide, 9.6 sizes in all, rounded up to 9.7 to keep a pixel of room. A longer amount wraps rather than leave the card. */
+   shrinks with the screen: the card's content is the screen minus 66 px (12 px of page, 1 px of border and 20 px of
+   card on each side), and a seven-digit balance with six decimals is 16 characters of a font whose characters are 0.6
+   of its size wide, 9.6 sizes in all, rounded up to 9.7 to keep a pixel of room. A longer amount wraps rather than
+   leave the card. */
 @media (max-width:389px){
   .wd-pill{display:none!important}
-  .wd-big{font-size:min(34px,calc((100vw - 64px) / 9.7))!important;overflow-wrap:anywhere}
+  .wd-big{font-size:min(34px,calc((100vw - 66px) / 9.7))!important;overflow-wrap:anywhere}
+}
+/* Two columns: the left card is narrowest just past the switch at 901 px. Its content is the window minus 530 px (24 px
+   of page on each side, the 24 px gap, the 400 px right column, and 1 px of border and 28 px of card on each side),
+   and a scrollbar that takes room can take 17 px more: 547 px. The same 9.7 sizes for a seven-digit balance keep the
+   amount inside its card; from about 974 px it is the plate's 44 px. */
+@media (min-width:901px){
+  .wd-big{font-size:min(44px,calc((100vw - 547px) / 9.7))!important;overflow-wrap:anywhere}
 }
