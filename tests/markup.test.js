@@ -121,3 +121,12 @@ test("narrower than the plate's 390 px phone, the Withdraw label beside the logo
   assert.ok(narrow, "style.css has rules for a screen narrower than the plate's phone");
   assert.ok(narrow[1].includes(".wd-pill{display:none!important}"), "the label is hidden there");
 });
+
+// Narrower than the plate's phone, the balance's big amount shrinks with the screen so that seven digits and six
+// decimals still fit inside the card, and a longer one wraps rather than leaving it.
+test("narrower than the plate's 390 px phone, the big amount fits a seven-digit balance inside its card", () => {
+  const narrow = /@media \(max-width:389px\)\{([\s\S]*?)\n\}/.exec(css());
+  assert.ok(narrow, "style.css has rules for a screen narrower than the plate's phone");
+  assert.ok(narrow[1].includes(".wd-big{font-size:min(34px,calc((100vw - 64px) / 9.7))!important;overflow-wrap:anywhere}"));
+  assert.match(html(), /<span class="num wd-big" data-text="amount" /);
+});

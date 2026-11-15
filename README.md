@@ -13,7 +13,7 @@ step and no dependency.
 | `index.html` | The page. It loads `style.css`, `core.js` and `page.js` from its own folder and nothing else. |
 | `core.js` | The logic without the page: the config and the link, the contract's views, the `claimFinal` call and its fee, and what the page shows in each state. |
 | `page.js` | The page in the browser: it reads `contracts.json`, the wallet and the contract, and fills `index.html`. |
-| `style.css` | The look, from the design plate, and the fonts. Narrower than the plate's phone (390 px), the Withdraw label beside the logo gives way, so the bar fits the screen down to 300 px. |
+| `style.css` | The look, from the design plate, and the fonts. Narrower than the plate's phone (390 px), the Withdraw label beside the logo gives way, so the bar fits the screen down to 300 px, and the balance's big amount shrinks with the screen, so a seven-digit balance with six decimals fits its card; a longer one wraps. |
 | `contracts.json` | The config per contract. |
 | `fonts/` | Archivo Black, IBM Plex Mono and IBM Plex Sans (latin), each with its licence (`OFL.txt`). |
 | `tests/` | The tests: `npm test`, which is `node --test`. They run offline. |
@@ -257,7 +257,7 @@ time, decided by `finalOf`, replaced, without a hash), requests that give up (a 
 a paused contract, the frame check, the reads of the
 views, the state the page shows for every case, every closed contract (the reads in each, the selection, the other-contracts block, the selector, and
 "Nothing to claim" only with no balance anywhere), the amounts and the dates, the markup against the design plate
-(and the one rule below its 390 px phone),
+(and the rules below its 390 px phone),
 and the files themselves (nothing loaded from another host, no inline script or event handler, every loaded file
 present, a licence beside every font).
 
