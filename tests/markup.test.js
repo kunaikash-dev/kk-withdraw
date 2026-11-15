@@ -112,3 +112,12 @@ test("a claim not confirmed yet links its transaction from the pending card, and
 test("the avatar in the header carries wd-av, so a phone hides it", () => {
   assert.match(html(), /<span data-show="showAddr" hidden [^>]*><span class="wd-av" data-text="avatar" /);
 });
+
+// The plate's phone is 390 px wide, and its bar needs all of it: logo, Withdraw label, network chip and the wallet
+// button. Narrower, the label gives way, so the bar stays on one line and the page does not scroll sideways.
+test("narrower than the plate's 390 px phone, the Withdraw label beside the logo gives way", () => {
+  assert.match(html(), /<span class="wd-pill" style="display: inline-flex; [^"]*">Withdraw<\/span>/);
+  const narrow = /@media \(max-width:389px\)\{([\s\S]*?)\n\}/.exec(css());
+  assert.ok(narrow, "style.css has rules for a screen narrower than the plate's phone");
+  assert.ok(narrow[1].includes(".wd-pill{display:none!important}"), "the label is hidden there");
+});

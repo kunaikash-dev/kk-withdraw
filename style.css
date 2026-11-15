@@ -62,3 +62,8 @@ button,a{font:inherit}
 /* The selector of closed contracts: the plate writes these values inline on each tab. */
 .wd-tab{display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:44px;padding:0 12px;border-radius:10px;font-size:13.5px;cursor:pointer;text-align:left;border:1px solid #1f2a63;background:#0c1336;color:#b3bdff}
 .wd-tab[aria-selected="true"]{border:1px solid #8ea2ff;background:#1a2563;color:#fff}
+/* Narrower than the plate's 390 px phone: its bar needs every pixel of that width, so the Withdraw label beside the
+   logo gives way and the bar stays on one line, the page without sideways scrolling, down to 300 px. */
+@media (max-width:389px){
+  .wd-pill{display:none!important}
+}
