@@ -94,41 +94,116 @@ function fakeFetch(answers) {
   return { fetchFn, calls };
 }
 
-// The Klever Wallet extension as a stub that records what it is asked.
+const ANNOUNCE = "eip6963:announceProvider";
+const REQUEST = "eip6963:requestProvider";
+// What the Klever Extension announces itself as (EIP-6963): the name, and the reverse domain.
+const KLEVER_INFO = { name: "Klever Wallet", rdns: "io.klever" };
+// Synthetic user agents of the three shapes that matter: a desktop browser, an ordinary phone browser (Android and iOS), and the
+// browser of the Klever Wallet app, which names itself "Klever Browser" (Android and iOS).
+const DESKTOP_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
+const PHONE_UA = "Mozilla/5.0 (Linux; Android 14; Phone) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36";
+const PHONE_IOS_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Safari/605.1.15";
+const APP_UA = "Mozilla/5.0 (Linux; Android 14; Phone) AppleWebKit/537.36 (KHTML, like Gecko) Klever Browser Chrome/130.0.0.0 Mobile Safari/537.36";
+const APP_IOS_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Klever Browser Mobile/15E148 Safari/605.1.15";
+
+// The detail of an EIP-6963 announcement: what a wallet says about itself.
+function announcement(info) {
+  return Object.freeze({
+    info: Object.freeze(Object.assign({ uuid: "00000000-0000-4000-8000-000000000000", icon: "data:image/svg+xml," }, info)),
+    provider: {},
+  });
+}
+
+// A browser window: an event target, so the page's listener and its request are real events, carrying what the wallets set on it.
+function fakeWindow(props) {
+  return Object.assign(new EventTarget(), { Event }, props);
+}
+
+// A window on which a wallet announces itself the way EIP-6963 says: announce() sends the announcement, and the wallet also answers every
+// eip6963:requestProvider with it unless `answers` is false (the Klever Extension answers). requests counts the page's requests.
+function announcingWindow(props, info, answers) {
+  const host = fakeWindow(props);
+  const requests = [];
+  const announce = () => host.dispatchEvent(Object.assign(new Event(ANNOUNCE), { detail: announcement(info) }));
+  host.addEventListener(REQUEST, () => {
+    requests.push("request");
+    if (answers !== false) announce();
+  });
+  return { host, requests, announce };
+}
+
+// A wallet on a window, as a stub that records what it is asked. By default the Klever Extension, the way it sets itself on a page:
+// kleverWeb.isKlever is true, and a buyProvider says isKlever too. `marks` picks the marks it sets beside kleverWeb ("buyProvider", "hub", and
+// "announce", which answers every request with `announces`); `isKlever` and `userAgent` are the other two things the page reads of it. `calls`
+// keeps the older record of the claim path; `touched` names EVERY member of the wallet that was called, so a refused wallet can be shown
+// to have been asked nothing.
 function fakeHost(options) {
-  const o = Object.assign({ klv: 0, play: 0, address: null, sign: "ok", build: "ok", hash: TX_HASH }, options);
+  const o = Object.assign(
+    { klv: 0, play: 0, address: null, sign: "ok", build: "ok", hash: TX_HASH, isKlever: true, marks: ["buyProvider"], userAgent: DESKTOP_UA, announces: KLEVER_INFO },
+    options
+  );
   const calls = [];
+  const touched = [];
   const surface = {
     provider: null,
+    isKlever: o.isKlever,
     initialize: async () => {
       calls.push(["initialize"]);
+      touched.push(["initialize"]);
     },
-    getWalletAddress: async () => o.address,
-    getBalance: async () => o.klv,
+    getWalletAddress: async () => {
+      touched.push(["getWalletAddress"]);
+      return o.address;
+    },
+    getBalance: async () => {
+      touched.push(["getBalance"]);
+      return o.klv;
+    },
     getAssetBalance: async (id) => {
       calls.push(["asset", id]);
+      touched.push(["getAssetBalance", id]);
       if (o.play === 0) throw new Error("Account stub does not have asset with id " + id);
       return o.play;
     },
+    signMessage: async (message) => {
+      touched.push(["signMessage", message]);
+      return "00";
+    },
     buildTransaction: async (...args) => {
       calls.push(["build", args]);
+      touched.push(["buildTransaction"]);
       if (o.build !== "ok") throw new Error(o.build);
       return { raw: true };
     },
     signTransaction: async (tx) => {
       calls.push(["sign", tx]);
+      touched.push(["signTransaction"]);
       if (o.sign !== "ok") throw new Error(o.sign);
       return { signed: true };
     },
     broadcastTransactions: async (txs) => {
       calls.push(["broadcast", txs]);
+      touched.push(["broadcastTransactions"]);
       return { data: { txsHashes: o.hash === null ? [] : [o.hash] } };
     },
   };
-  return { host: { kleverWeb: surface }, surface, calls };
+  const props = { kleverWeb: surface, navigator: { userAgent: o.userAgent } };
+  if (o.marks.includes("buyProvider")) props.buyProvider = { isKlever: true };
+  if (o.marks.includes("hub")) {
+    props.kleverHub = {
+      initialize: async () => {
+        calls.push(["initialize"]);
+        touched.push(["kleverHub.initialize"]);
+      },
+      onAccountChanged: () => touched.push(["kleverHub.onAccountChanged"]),
+    };
+  }
+  const window = announcingWindow(props, o.announces, o.marks.includes("announce"));
+  return { host: window.host, surface, calls, touched, requests: window.requests, announce: window.announce };
 }
 
 module.exports = {
   core, ROOT, CONTRACT, NODE, API, MAINNET_NODE, MAINNET_API, SITE, TOKEN, TX_HASH, SEAL_HASH,
-  realConfig, goodRaw, address, u64, flag, hex32, vmOk, json, fakeFetch, fakeHost,
+  KLEVER_INFO, DESKTOP_UA, PHONE_UA, PHONE_IOS_UA, APP_UA, APP_IOS_UA,
+  realConfig, goodRaw, address, u64, flag, hex32, vmOk, json, fakeFetch, fakeWindow, announcingWindow, fakeHost,
 };

@@ -11,7 +11,7 @@
 <body>
 <div class="wd-root" style="min-height: 100vh; font-family: 'IBM Plex Sans', system-ui, sans-serif; color: #dcd9ed; background: #0a0f2e;">
 
-  <!-- No casino server: this page talks only to the Klever Wallet extension and a public node. The contract, token and network come from contracts.json, or from the link. -->
+  <!-- No casino server: this page talks only to the Klever Extension (or the browser of the Klever Wallet app on a phone) and a public node. The contract, token and network come from contracts.json, or from the link. -->
   <!-- what a screen reader hears: one sentence when the card changes, never the countdown -->
   <output id="announce" class="wd-sr" aria-live="polite"></output>
   <div class="wd-bar">
@@ -43,13 +43,27 @@
         <span style="font-size: 14px; line-height: 1.55; color: #b9c1e6;">This page reads the contract from a public Klever node. It takes a moment.</span>
       </div>
 
-      <!-- no wallet extension in this browser -->
+      <!-- no wallet in this browser: its title and its button are the play site's, for a phone and for a desktop (connect plates of canvas v274, #nowallet) -->
       <div class="dc" data-card="nowallet" hidden>
         <span class="wd-cap" style="color: #fbbf24;">Klever Wallet not found</span>
-        <span class="display wd-title" style="font-size: 26px; color: #fff; line-height: 1.15;">Open this page in a browser with Klever Wallet</span>
+        <span class="display wd-title" data-text="noWalletTitle" style="font-size: 26px; color: #fff; line-height: 1.15;"></span>
         <span style="font-size: 14.5px; line-height: 1.6; color: #b9c1e6;">Your final balance belongs to the wallet address you played with. To claim it, this page needs the Klever Wallet extension that holds that address. On a phone, open this page in the browser inside the Klever Wallet app.</span>
-        <a class="wd-main" href="https://klever.io" target="_blank" rel="noopener" style="background: #e544b9; color: #11083b;">Get Klever Wallet</a>
+        <a class="wd-main" href="https://klever.io" target="_blank" rel="noopener" data-text="getText" style="background: #e544b9; color: #11083b;"></a>
         <button type="button" class="wd-sec" id="check-wallet">I installed it: check again</button>
+      </div>
+
+      <!-- another wallet answers in this browser, and it is not the Klever Extension or the browser of the Klever Wallet app: the page does not connect it and nothing is signed (connect plates of canvas v274, #other) -->
+      <div class="dc" data-card="unsupported" hidden>
+        <span class="wd-cap" style="color: #fbbf24;">NOT CONNECTED</span>
+        <span class="display wd-title" style="font-size: 26px; color: #fff; line-height: 1.15;">This wallet is not supported</span>
+        <span data-text="otherLine" style="font-size: 14.5px; line-height: 1.6; color: #b9c1e6;"></span>
+        <div style="display: flex; flex-direction: column; gap: 8px; padding: 14px; border-radius: 14px; background: #0c1538; border: 1px solid #1d2a5e;">
+          <span style="font-size: 11px; letter-spacing: .14em; color: #9aa9d6;">WHAT TO DO</span>
+          <div style="display: flex; gap: 10px; font-size: 13.5px; line-height: 1.5;"><span style="flex-shrink: 0; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: #1a2456; color: #ff9ae0; font-size: 12px; font-weight: 800;">1</span><span data-text="otherStep1" style="color: #dcd9ed;"></span></div>
+          <div style="display: flex; gap: 10px; font-size: 13.5px; line-height: 1.5;"><span style="flex-shrink: 0; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: #1a2456; color: #ff9ae0; font-size: 12px; font-weight: 800;">2</span><span data-text="otherStep2" style="color: #dcd9ed;"></span></div>
+        </div>
+        <a class="wd-main" href="https://klever.io" target="_blank" rel="noopener" data-text="getText" style="background: #e544b9; color: #11083b;"></a>
+        <button type="button" class="wd-sec" id="check-unsupported">Done, try again</button>
       </div>
 
       <!-- not connected yet -->
@@ -57,7 +71,9 @@
         <span class="wd-cap" style="color: #5fd39c;">KunaiKash is closed · final balances sealed</span>
         <span class="display wd-title" style="font-size: 30px; color: #fff; line-height: 1.12;">Withdraw your final balance</span>
         <span style="font-size: 14.5px; line-height: 1.6; color: #b9c1e6;">The casino has closed. What you had in it at that moment is your final balance, sealed on chain. This page looks in every closed KunaiKash contract for your address. It stays yours, with no deadline. You claim it yourself, straight from the contract to your wallet: this page does not need our server.</span>
-        <button type="button" class="wd-main" id="connect-main" style="background: #e544b9; color: #11083b;">Connect Klever Wallet</button>
+        <!-- which wallets work, before the player presses Connect: the play site's notice, for a phone and for a desktop (connect plates of canvas v274, #start) -->
+        <div style="display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border-radius: 14px; background: rgba(123,60,255,.14); border: 1px solid rgba(160,120,255,.55);"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#c9b3ff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none; margin-top: 1px;"><path d="M12 3l8 3v6c0 4.5-3.2 7.9-8 9-4.8-1.1-8-4.5-8-9V6z"></path><path d="M8.5 12l2.5 2.5 4.5-5"></path></svg><span style="display: flex; flex-direction: column; gap: 2px;"><span data-text="bestTitle" style="font-size: 14px; font-weight: 700; color: #fff;"></span><span data-text="bestLine" style="font-size: 12.5px; line-height: 1.45; color: #c3c9ea;"></span></span></div>
+        <button type="button" class="wd-main" id="connect-main" data-text="connectLabel" style="background: #e544b9; color: #11083b;"></button>
         <span style="font-size: 12.5px; line-height: 1.5; color: #8b97c9;">Connecting only reads your address. Nothing is sent until you press Withdraw and approve it in your wallet.</span>
       </div>
 

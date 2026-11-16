@@ -105,3 +105,55 @@ test("page.js refuses to run inside a frame before it reads contracts.json or li
 test("page.js fills the live region with the view model's one sentence, and only when it changes", () => {
   assert.match(page(), /var live = document\.getElementById\("announce"\);\n {4}if \(live && live\.textContent !== \(vm\.announce \|\| ""\)\) live\.textContent = vm\.announce \|\| "";/);
 });
+
+// The wallet rule (core.js walletKind) reaches the page through page.js; page.js is not run here, so its wiring is pinned as text.
+test("page.js puts up its ear for the wallets' announcements from load, after the frame check and before it reads contracts.json", () => {
+  const text = page();
+  const listen = text.indexOf("K.listenForWallets(window);");
+  assert.ok(listen > text.indexOf("if (K.isFramed(window)) {"), "after the frame check, so a framed page listens to nothing");
+  assert.ok(listen > 0 && listen < text.indexOf('fetchFn("contracts.json"'), "before it reads contracts.json");
+});
+
+test("page.js asks a wallet nothing itself: window.kleverWeb is only looked at, in hasWallet, and every wallet call is core.js's", () => {
+  const code = page().replace(/^\s*\/\/.*$/gm, "");
+  assert.equal((code.match(/kleverWeb/g) || []).length, 1, "kleverWeb is named once");
+  assert.match(code, /function hasWallet\(\) \{\n {4}return !!window\.kleverWeb;\n {2}\}/);
+  assert.deepEqual(code.match(/kleverHub|\.initialize|\.getWalletAddress|\.signMessage|\.signTransaction|\.broadcastTransactions|\.buildTransaction|\.getBalance|\.getAssetBalance/g) || [], [], "no member of a wallet is named");
+  assert.equal((code.match(/K\.connectWallet\(/g) || []).length, 1);
+  assert.equal((code.match(/K\.runClaim\(/g) || []).length, 1);
+});
+
+test("page.js looks at the wallet before it connects, connects only a wallet the page supports, and shows the not-supported state for any other", () => {
+  const text = page();
+  assert.match(text, /wallet: \{ present: null, unsupported: false, asked: false, address: null \},/);
+  assert.match(text, /function seeWallet\(\) \{\n {4}var seen = K\.lookAtWallet\(window\);\n {4}model\.wallet\.present = seen\.present;\n {4}model\.wallet\.unsupported = seen\.unsupported;\n {4}return seen;\n {2}\}/);
+  assert.match(text, /function refuseWallet\(\) \{\n {4}model\.wallet\.unsupported = true;\n {4}model\.wallet\.address = null;\n {2}\}/);
+  assert.match(
+    text,
+    /async function connect\(\) \{\n {4}model\.note = "";\n {4}model\.wallet\.asked = true;\n {4}var seen = seeWallet\(\);\n {4}if \(!seen\.present \|\| seen\.unsupported\) \{\n {6}render\(\);\n {6}return;\n {4}\}\n {4}var address;\n {4}try \{\n {6}address = await K\.connectWallet\(window, contractAt\(model\.selected\)\.entry\);\n {4}\} catch \(error\) \{\n {6}if \(error && error\.unsupported\) refuseWallet\(\);\n {6}else model\.note = "Klever Wallet did not connect: " \+ messageOf\(error\);\n {6}render\(\);\n {6}return;\n {4}\}\n {4}await adopt\(address\);/
+  );
+});
+
+test("page.js sees the wallet again with seeWallet when it looks for one, at once and after the wait", () => {
+  const text = page();
+  assert.match(text, /if \(hasWallet\(\)\) \{\n {6}seeWallet\(\);\n {6}render\(\);\n {6}return;\n {4}\}\n {4}model\.wallet\.present = null;\n {4}model\.wallet\.unsupported = false;/);
+  assert.match(text, /if \(hasWallet\(\) \|\| waited >= WALLET_WAIT_MS\) \{\n {8}clearInterval\(walletTimer\);\n {8}walletTimer = null;\n {8}seeWallet\(\);\n {8}render\(\);\n {6}\}/);
+});
+
+test("page.js answers a claim the wallet was refused for as unsupported with the not-supported state and no claim", () => {
+  assert.match(page(), /if \(outcome\.phase === "unsupported"\) \{\n {6}contract\.claim = null;\n {6}refuseWallet\(\);\n {6}render\(\);\n {6}return;\n {4}\}/);
+});
+
+test("page.js hands the view model whether the window is a phone, and draws again when that changes", () => {
+  const text = page();
+  assert.match(text, /shownPhone = K\.isPhoneWidth\(window\.innerWidth\);\n {4}input\.phone = shownPhone;\n {4}vm = K\.viewModel\(input\);/);
+  assert.match(text, /window\.addEventListener\("resize", function \(\) \{\n {4}if \(vm && K\.isPhoneWidth\(window\.innerWidth\) !== shownPhone\) render\(\);\n {2}\}\);/);
+});
+
+test("every id page.js binds a click to is on the page exactly once, the not-supported card's button included", () => {
+  const ids = [...page().matchAll(/\bon\("([a-z-]+)"/g)].map((match) => match[1]);
+  assert.ok(ids.includes("check-unsupported"), "page.js binds the button of the not-supported card to a new look");
+  assert.match(page(), /on\("check-unsupported", checkAgain\);/);
+  const markup = fs.readFileSync(path.join(f.ROOT, "index.html"), "utf8");
+  for (const id of ids) assert.equal((markup.match(new RegExp('id="' + id + '"', "g")) || []).length, 1, id + " is on the page once");
+});

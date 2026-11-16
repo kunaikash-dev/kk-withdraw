@@ -32,6 +32,7 @@
   var FOREIGN = "This contract is not in this page's list. Compare its address with the one the casino published, tick the box, and only then withdraw.";
   var MOVED = "The wallet address changed. Check the final balance of this address, then withdraw again.";
   var NO_WALLET = "The Klever Wallet extension is not on this page.";
+  var UNSUPPORTED = "This wallet is not supported";
   var NO_HASH = "Klever Wallet gave no transaction hash back, so this page cannot look the transaction up. It keeps checking the contract until your balance shows claimed.";
   var NOT_CONFIRMED = "Sent, but the network has not confirmed it within two minutes. This page keeps checking the contract; you can follow the transaction on KleverScan.";
   var FRAMED = "This page does not run inside another page. Open it in a browser tab of its own.";
@@ -420,6 +421,99 @@
     return { active: pool.active, fRatioKDA: whole("fRatioKDA"), fRatioKLV: whole("fRatioKLV"), klvBalance: whole("klvBalance") };
   }
 
+  // ---- which wallet this is ----
+
+  // The page talks to two wallets only: the Klever Extension in a desktop browser, and the browser inside the Klever Wallet app on a phone.
+  // It is the play site's rule (src/frontend/wallet.ts walletKind), here in plain JavaScript. Any other wallet that answers as a Klever wallet,
+  // because it sets window.kleverWeb too, is refused BEFORE the page asks it anything: to initialize, for its address, for a balance, to
+  // sign or to broadcast. Nothing is written on it either, not even the provider. Every road to the wallet (connectWallet, and so runClaim)
+  // asks first.
+  //
+  //   the Klever Extension    kleverWeb.isKlever is true, and at least one mark the extension sets outside kleverWeb in the same injection:
+  //                           an EIP-6963 announcement (named "Klever Wallet", or with the rdns "io.klever"), a kleverHub with initialize
+  //                           and onAccountChanged, or a buyProvider whose isKlever is true.
+  //   the Klever Wallet app   the user agent names the "Klever Browser", and kleverWeb has signMessage and initialize or getWalletAddress.
+  //                           Nothing else of the app's object is asked of it.
+  //
+  // THIS IS NOT A SECURITY MEASURE. A page cannot prove which software made these objects: any extension can set the same fields and announce
+  // the same name, and any browser can send any user agent. What protects a claim is the wallet's own screen, which shows the transaction
+  // before the player approves it, and the contract, which pays a sealed balance only to its own address. This only keeps the page from
+  // talking to wallets it was never built or tested against.
+  var KLEVER_APP_BROWSER = "Klever Browser";
+  var ANNOUNCED_NAME = "Klever Wallet";
+  var ANNOUNCED_RDNS = "io.klever";
+  var ANNOUNCE_EVENT = "eip6963:announceProvider";
+  var REQUEST_EVENT = "eip6963:requestProvider";
+
+  // What the page heard per host: whether the Klever Extension announced itself there.
+  var heardOnHost = new WeakMap();
+
+  // Whether an EIP-6963 announcement is the Klever Extension's: the info in its detail carries the name or the rdns.
+  function announcesKlever(event) {
+    var info = event && event.detail && event.detail.info;
+    return !!info && (info.name === ANNOUNCED_NAME || info.rdns === ANNOUNCED_RDNS);
+  }
+
+  // The page's ear for announcements on a host, put up once. A wallet announces itself when it is injected and again at every request, so what
+  // was heard stays heard. A host that cannot listen (no addEventListener, as a test's plain object) hears nothing.
+  function heardOn(host) {
+    var heard = heardOnHost.get(host);
+    if (!heard && typeof host.addEventListener === "function") {
+      heard = { klever: false };
+      heardOnHost.set(host, heard);
+      host.addEventListener(ANNOUNCE_EVENT, function (event) {
+        if (announcesKlever(event)) heard.klever = true;
+      });
+    }
+    return heard || { klever: false };
+  }
+
+  // The page listens from load (page.js calls this first), so an announcement made before its first look counts as well.
+  function listenForWallets(host) {
+    heardOn(host);
+  }
+
+  // Whether the Klever Extension announced itself on this host, after asking every wallet there to announce itself: the extension answers
+  // each request at once, inside the dispatch. A host that cannot dispatch gets no answer.
+  function announcedAsKlever(host) {
+    var heard = heardOn(host);
+    if (heard.klever) return true;
+    if (typeof host.dispatchEvent === "function") host.dispatchEvent(new Event(REQUEST_EVENT));
+    return heard.klever;
+  }
+
+  // The marks of the Klever Extension beside kleverWeb other than its announcement: its hub, and its buyProvider.
+  function marksBeside(host) {
+    var marks = [];
+    var hub = host.kleverHub;
+    if (hub && typeof hub.initialize === "function" && typeof hub.onAccountChanged === "function") marks.push("kleverHub");
+    if (host.buyProvider && host.buyProvider.isKlever === true) marks.push("buyProvider");
+    return marks;
+  }
+
+  // Which wallet this host carries: "extension" or "app" (the two the page supports), "unsupported" for any other that sets kleverWeb, or
+  // "none" without one. detail says what decided it, for an error and a test.
+  function walletKind(host) {
+    var surface = host && host.kleverWeb;
+    if (!surface) return { kind: "none", detail: "no kleverWeb" };
+    if (surface.isKlever === true) {
+      var marks = marksBeside(host);
+      if (marks.length === 0 && announcedAsKlever(host)) marks.push("its announcement");
+      if (marks.length > 0) return { kind: "extension", detail: "the Klever Extension (" + marks.join(", ") + ")" };
+    }
+    var agent = host.navigator && host.navigator.userAgent;
+    var appBrowser = typeof agent === "string" && agent.indexOf(KLEVER_APP_BROWSER) >= 0;
+    var callable = typeof surface.signMessage === "function" && (typeof surface.initialize === "function" || typeof surface.getWalletAddress === "function");
+    if (appBrowser && callable) return { kind: "app", detail: "the browser of the Klever Wallet app" };
+    return { kind: "unsupported", detail: "it answers as a Klever wallet but is neither the Klever Extension nor the browser of the Klever Wallet app" };
+  }
+
+  // The wallet part of the page's model for this host: whether a wallet answers (a kleverWeb), and whether it is one the page does not support.
+  function lookAtWallet(host) {
+    var kind = walletKind(host).kind;
+    return { present: kind !== "none", unsupported: kind === "unsupported" };
+  }
+
   // ---- the claim ----
 
   // What buildTransaction gets: claimFinal on the contract, no arguments, no tokens attached.
@@ -434,10 +528,17 @@
     };
   }
 
-  // Sets the extension's provider to the entry's node and API, initialises it, and returns its address.
+  // Sets the extension's provider to the entry's node and API, initialises it, and returns its address. A wallet the page does not support
+  // (walletKind) is refused first, with an error that says so (unsupported is true on it) and is asked nothing, not even to take the provider.
   async function connectWallet(host, entry) {
     var surface = host && host.kleverWeb;
     if (!surface) throw new Error(NO_WALLET);
+    var identity = walletKind(host);
+    if (identity.kind === "unsupported") {
+      var refusal = new Error(UNSUPPORTED + ": " + identity.detail + ".");
+      refusal.unsupported = true;
+      throw refusal;
+    }
     surface.provider = { api: entry.api, node: entry.node };
     if (host.kleverHub && typeof host.kleverHub.initialize === "function") await host.kleverHub.initialize();
     else if (typeof surface.initialize === "function") await surface.initialize();
@@ -450,13 +551,15 @@
 
   // One claim, from the check of the address to the broadcast. The phase it returns:
   // refused (a contract outside the list, not confirmed), moved (the wallet changed address),
-  // failed (no fee route, or the node or the wallet refused), cancelled (not signed), waiting (sent).
+  // failed (no fee route, or the node or the wallet refused), cancelled (not signed), waiting (sent), unsupported (the wallet is not one the
+  // page supports, and nothing was asked of it).
   async function runClaim(o) {
     if (o.foreign && !o.confirmed) return { phase: "refused", reason: FOREIGN };
     var current;
     try {
       current = await connectWallet(o.host, o.entry);
     } catch (error) {
+      if (error && error.unsupported) return { phase: "unsupported", reason: messageOf(error) };
       return { phase: "failed", reason: messageOf(error) };
     }
     if (current !== o.address) return { phase: "moved", address: current, reason: MOVED };
@@ -748,6 +851,48 @@
     return match ? "closed " + MONTHS[Number(match[2]) - 1] + " " + match[1] : "";
   }
 
+  // ---- the words of the wallet cards ----
+
+  // A window narrower than this is a phone: the play site's own rule for its phone screens (web/src/lib/boot.ts, the lobby's width < 900).
+  var PHONE_BELOW_PX = 900;
+
+  function isPhoneWidth(width) {
+    return typeof width === "number" && width < PHONE_BELOW_PX;
+  }
+
+  // The words of the connect, no-wallet and not-supported cards: the play site's connect plates of canvas v274 (LoginDesktop.dc.html and
+  // LoginMobile.dc.html, the values of kkBaseVals, copied as they are; the plates write the apostrophe as ’). The app's words are for a
+  // phone, the extension's for the rest. No sentence needed fitting to this page: each says what is true here, that KunaiKash connects only
+  // with Klever and that nothing was signed.
+  var WALLET_WORDS = {
+    phone: {
+      walletName: "Klever Wallet app",
+      bestTitle: "Works best in the Klever Wallet app",
+      bestLine: "Open KunaiKash in the app’s Browser tab. Other wallets are not supported.",
+      noWalletTitle: "Open KunaiKash in the Klever Wallet app",
+      getText: "Get the Klever Wallet app",
+      otherLine: "This browser has a wallet, but it is not the Klever Wallet app. KunaiKash connects only with Klever, so signing, deposits and withdrawals work as they should. Nothing was signed.",
+      otherStep1: "Open the Klever Wallet app and go to its Browser tab.",
+      otherStep2: "Open this site there and tap Connect wallet."
+    },
+    desktop: {
+      walletName: "Klever Extension",
+      bestTitle: "Works best with the Klever Extension",
+      bestLine: "KunaiKash connects only with the Klever Extension. Other wallet extensions are not supported.",
+      noWalletTitle: "We can’t find the Klever Extension",
+      getText: "Get the Klever Extension",
+      otherLine: "Another wallet extension answered in this browser, not the Klever Extension. KunaiKash connects only with the Klever Extension, so signing, deposits and withdrawals work as they should. Nothing was signed.",
+      otherStep1: "Switch the other wallet extension off for this site, or use a browser profile without it.",
+      otherStep2: "Install or unlock the Klever Extension, then try again."
+    }
+  };
+
+  function walletWords(phone) {
+    var words = Object.assign({}, WALLET_WORDS[phone ? "phone" : "desktop"]);
+    words.connectLabel = "Connect " + words.walletName;
+    return words;
+  }
+
   // ---- what the page shows ----
 
   // The status to keep after a re-read: the new one, unless it failed and an earlier one was read, so a countdown that
@@ -785,18 +930,23 @@
   }
 
   // The state of the page, one of: loading, unreadable, open, closing, frozen, veto,
-  // nowallet, connect, balance, pending, done, none, error (cancelled) and failed.
+  // nowallet, unsupported, connect, balance, pending, done, none, error (cancelled) and failed.
+  // nowallet and unsupported are the two states of a wallet the page cannot use: none answers, or one answers that is neither the Klever
+  // Extension nor the browser of the Klever Wallet app (wallet.unsupported, set from walletKind). Both show once the contract is sealed, and
+  // in any other phase once a connect was asked for.
   function chooseState(s) {
     if (!s.status) return "loading";
     var phase = phaseOf(s.status);
     if (phase === "unknown") return "unreadable";
     var wallet = s.wallet || { present: null, asked: false, address: null };
     if (wallet.asked && wallet.present === false) return "nowallet";
+    if (wallet.asked && wallet.unsupported) return "unsupported";
     if (phase !== "sealed") return phase;
     var claim = s.claim;
     if (onItsWay(claim)) return "pending";
     if (claim && claim.phase === "done") return "done";
     if (wallet.present === false) return "nowallet";
+    if (wallet.unsupported) return "unsupported";
     if (!wallet.address) return "connect";
     if (!s.final) return "loading";
     if (s.final.error) return "unreadable";
@@ -810,7 +960,7 @@
   var CARD_OF = {
     loading: "loading", unreadable: "unreadable",
     open: "notyet", closing: "notyet", frozen: "notyet", veto: "notyet",
-    nowallet: "nowallet", connect: "connect", balance: "balance", pending: "pending",
+    nowallet: "nowallet", unsupported: "unsupported", connect: "connect", balance: "balance", pending: "pending",
     done: "done", none: "none", error: "error", failed: "error"
   };
 
@@ -982,14 +1132,15 @@
       netChipShort: network.chipShort || "",
       token: label,
       tokenId: entry.token.id,
-      showAddr: !!address && state !== "nowallet",
+      showAddr: !!address && state !== "nowallet" && state !== "unsupported",
       addrShort: address ? shortPlayer(address) : "",
       avatar: address ? address.slice(-2) : "",
       foreign: !!s.foreign,
       confirmed: !!s.confirmed,
       note: s.note || ""
     };
-    vm.showConnect = !vm.showAddr && state !== "nowallet";
+    Object.assign(vm, walletWords(!!s.phone));
+    vm.showConnect = !vm.showAddr && state !== "nowallet" && state !== "unsupported";
 
     var freezeText = status && status.freezeAt > 0n ? formatUtc(Number(status.freezeAt) * 1000) : "";
     vm.sealText = status && status.vetoEnds > 0n ? formatUtc((Number(status.vetoEnds) - VETO_WINDOW_SECONDS) * 1000) : "";
@@ -1092,7 +1243,8 @@
     switch (vm.card) {
       case "loading": return "Reading the contract";
       case "notyet": return vm.nyTitle;
-      case "nowallet": return "Klever Wallet not found";
+      case "nowallet": return vm.noWalletTitle;
+      case "unsupported": return "This wallet is not supported";
       case "connect": return "Withdraw your final balance";
       case "balance": return "Your final balance is " + vm.amount + " " + vm.token;
       case "pending": return vm.pendingTitle;
@@ -1104,7 +1256,8 @@
   }
 
   // The page's model: { fatal, contracts: [{ entry, status, sealed, final, claim }], selected, foreign,
-  // confirmed, wallet, note, copied, now }. The big card shows the contract of cardIndex; the right column's
+  // confirmed, wallet, note, copied, now, phone }. The wallet is { present, unsupported, asked, address }, and phone says which words the
+  // wallet cards carry (isPhoneWidth). The big card shows the contract of cardIndex; the right column's
   // panels show the selected one; the selector and the other-contracts block need two contracts or more.
   function viewModel(s) {
     var list = Array.isArray(s.contracts) ? s.contracts : [];
@@ -1143,6 +1296,12 @@
     FOREIGN: FOREIGN,
     MOVED: MOVED,
     NO_WALLET: NO_WALLET,
+    UNSUPPORTED: UNSUPPORTED,
+    PHONE_BELOW_PX: PHONE_BELOW_PX,
+    isPhoneWidth: isPhoneWidth,
+    walletKind: walletKind,
+    lookAtWallet: lookAtWallet,
+    listenForWallets: listenForWallets,
     NOT_CONFIRMED: NOT_CONFIRMED,
     FRAMED: FRAMED,
     NO_HASH: NO_HASH,

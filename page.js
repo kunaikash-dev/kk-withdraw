@@ -24,6 +24,9 @@
     return;
   }
 
+  // The page listens for the wallets' EIP-6963 announcements from load, so one made before its first look counts as well (core.js walletKind).
+  K.listenForWallets(window);
+
   var FETCH_TIMEOUT_MS = 15000;
   var TX_RECHECK_MS = 30000;
   var WALLET_WAIT_MS = 2000;
@@ -43,10 +46,11 @@
     foreign: false,
     confirmed: false,
     note: "",
-    wallet: { present: null, asked: false, address: null },
+    wallet: { present: null, unsupported: false, asked: false, address: null },
     copied: { contract: false, hash: false }
   };
   var vm = null;
+  var shownPhone = false;
   var walletTimer = null;
   var reading = null;
   var drawn = {};
@@ -127,6 +131,8 @@
     var input = {};
     Object.keys(model).forEach(function (key) { input[key] = model[key]; });
     input.now = Date.now();
+    shownPhone = K.isPhoneWidth(window.innerWidth);
+    input.phone = shownPhone;
     vm = K.viewModel(input);
     each("[data-card]", function (el) { el.hidden = el.getAttribute("data-card") !== vm.card; });
     each("[data-text]", function (el) {
@@ -255,8 +261,25 @@
 
   // ---- the wallet ----
 
+  // Is there a wallet at all, whichever it is? Only looked at: every call to a wallet is core.js's.
   function hasWallet() {
     return !!window.kleverWeb;
+  }
+
+  // What the page knows of the wallet, from core.js: whether one answers (a window.kleverWeb), and whether it is one this page does not
+  // support. Only the Klever Extension and the browser of the Klever Wallet app are supported (core.js walletKind), and any other wallet is
+  // asked nothing: not to initialize, not for its address, a balance, a signature or a broadcast.
+  function seeWallet() {
+    var seen = K.lookAtWallet(window);
+    model.wallet.present = seen.present;
+    model.wallet.unsupported = seen.unsupported;
+    return seen;
+  }
+
+  // A wallet this page does not support: nothing is connected, and an address read from an earlier wallet no longer counts.
+  function refuseWallet() {
+    model.wallet.unsupported = true;
+    model.wallet.address = null;
   }
 
   // The extension may put window.kleverWeb on the page a moment after it loads, so it is looked for a while.
@@ -264,18 +287,19 @@
     if (walletTimer) clearInterval(walletTimer);
     walletTimer = null;
     if (hasWallet()) {
-      model.wallet.present = true;
+      seeWallet();
       render();
       return;
     }
     model.wallet.present = null;
+    model.wallet.unsupported = false;
     var waited = 0;
     walletTimer = setInterval(function () {
       waited += WALLET_POLL_MS;
       if (hasWallet() || waited >= WALLET_WAIT_MS) {
         clearInterval(walletTimer);
         walletTimer = null;
-        model.wallet.present = hasWallet();
+        seeWallet();
         render();
       }
     }, WALLET_POLL_MS);
@@ -300,17 +324,17 @@
   async function connect() {
     model.note = "";
     model.wallet.asked = true;
-    if (!hasWallet()) {
-      model.wallet.present = false;
+    var seen = seeWallet();
+    if (!seen.present || seen.unsupported) {
       render();
       return;
     }
-    model.wallet.present = true;
     var address;
     try {
       address = await K.connectWallet(window, contractAt(model.selected).entry);
     } catch (error) {
-      model.note = "Klever Wallet did not connect: " + messageOf(error);
+      if (error && error.unsupported) refuseWallet();
+      else model.note = "Klever Wallet did not connect: " + messageOf(error);
       render();
       return;
     }
@@ -371,6 +395,12 @@
       address: model.wallet.address,
       fetchFn: fetchFn
     });
+    if (outcome.phase === "unsupported") {
+      contract.claim = null;
+      refuseWallet();
+      render();
+      return;
+    }
     if (outcome.phase === "moved") {
       contract.claim = null;
       model.note = outcome.reason;
@@ -483,6 +513,7 @@
   on("connect-main", connect);
   on("reconnect", connect);
   on("check-wallet", checkAgain);
+  on("check-unsupported", checkAgain);
   on("claim", claim);
   on("retry-claim", claim);
   on("reread", readAll);
@@ -496,6 +527,11 @@
       render();
     });
   }
+
+  // The words follow the window: the phone's under 900 px (core.js isPhoneWidth), the desktop's otherwise.
+  window.addEventListener("resize", function () {
+    if (vm && K.isPhoneWidth(window.innerWidth) !== shownPhone) render();
+  });
 
   boot().catch(function (error) {
     model.fatal = messageOf(error);

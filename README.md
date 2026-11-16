@@ -2,8 +2,9 @@
 
 A static page for a player of a closed KunaiKash casino contract. It looks for the player's address in every closed
 contract of its config and claims a final balance with the contract's `claimFinal` endpoint, straight from the
-contract to the player's wallet. It talks to two things only: the Klever Wallet extension in the player's browser, and
-the public Klever node and API of each contract's network. There is no casino server behind it, no library, no build
+contract to the player's wallet. It talks to two things only: the player's Klever wallet (the Klever Extension in a
+desktop browser, or the browser inside the Klever Wallet app on a phone, and no other wallet, see "Which wallets work"),
+and the public Klever node and API of each contract's network. There is no casino server behind it, no library, no build
 step and no dependency.
 
 ## Files
@@ -11,7 +12,7 @@ step and no dependency.
 | File | What it is |
 |---|---|
 | `index.html` | The page. It loads `style.css`, `core.js` and `page.js` from its own folder and nothing else. |
-| `core.js` | The logic without the page: the config and the link, the contract's views, the `claimFinal` call and its fee, and what the page shows in each state. |
+| `core.js` | The logic without the page: the config and the link, the contract's views, which wallet it is talking to, the `claimFinal` call and its fee, and what the page shows in each state. |
 | `page.js` | The page in the browser: it reads `contracts.json`, the wallet and the contract, and fills `index.html`. |
 | `style.css` | The look, from the design plate, and the fonts. Narrower than the plate's phone (390 px), the Withdraw label beside the logo gives way, so the bar fits the screen down to 300 px. Below 390 px, and in two columns up to about 974 px, the balance's big amount shrinks with the window, so a seven-digit balance with six decimals fits its card; a longer one wraps. |
 | `contracts.json` | The config per contract. |
@@ -30,7 +31,7 @@ the casino site; once they are sealed, it connects the wallet and offers the cla
 | open or closing, and paused | Withdrawals are paused: the contract refuses the casino site's withdrawals during a pause, so the page does not send the player there. A closing contract keeps its countdown to the freeze. |
 | frozen, no seal yet | The site stopped at the freeze; the final balances are being sealed. |
 | a seal in its 24-hour veto window | Claims open at the end of the window, with a countdown. The sealed list is already shown. |
-| sealed | Connect Klever Wallet; then the final balance of that address and one button to withdraw it in full. |
+| sealed | Connect the Klever Extension (on a phone, the Klever Wallet app); then the final balance of that address and one button to withdraw it in full. |
 
 After the button: approve it in the wallet, wait for the network, done (with the transaction when the page has its
 hash, and the time the network confirmed it; when the contract's own record is what showed it, the time the page saw
@@ -39,7 +40,9 @@ or refused by the network: the button comes back ("Try again"), the balance is u
 says why (for example that the wallet holds too little for the fee). Sent but not confirmed within two minutes, or sent
 by a wallet that gave no transaction hash back: the page says so, links the transaction on KleverScan when it has its
 hash, offers no Try again, and keeps checking until the network or the contract decides. An address with no final
-balance, or one that already withdrew it, sees "Nothing to claim". A browser without the extension sees how to get it.
+balance, or one that already withdrew it, sees "Nothing to claim". A browser without a Klever wallet sees how to get one,
+and a browser whose wallet is neither the Klever Extension nor the Klever Wallet app's browser sees "This wallet is not
+supported" and what to do (see "Which wallets work").
 
 All dates are in UTC. All amounts are written in full, at the token's precision. A screen reader hears one sentence
 when the card changes; the countdown is not read out.
@@ -65,6 +68,40 @@ balance (`finalOf`) in every contract that has a sealed list (in its 24-hour che
   a balance, a sealed contract that holds nothing for the address changes only the panels, and the card stays on the
   balance. A contract that is not sealed yet shows its closing, frozen or 24-hour state when selected.
 - With one contract in `contracts.json`, neither the other-contracts block nor the selector is shown.
+
+## Which wallets work
+
+The page connects to two wallets only: the Klever Extension in a desktop browser, and the browser inside the Klever Wallet
+app on a phone. Any other wallet that answers as a Klever wallet (it sets `window.kleverWeb` too) is refused. The page does
+not connect it and asks it nothing: not to initialize, not for its address or a balance, not to sign, not to broadcast, and
+nothing is written on it (not even the provider). It shows "NOT CONNECTED / This wallet is not supported" and what to do.
+The rule and the words are the casino site's, from its connect plates of canvas v274 (`LoginDesktop` and `LoginMobile`).
+
+| Wallet | What the page reads (`walletKind` in `core.js`) |
+|---|---|
+| The Klever Extension | `window.kleverWeb.isKlever` is `true`, and at least one mark the extension sets beside it in the same injection: an EIP-6963 announcement (named `Klever Wallet`, or with the rdns `io.klever`), a `window.kleverHub` with `initialize` and `onAccountChanged`, or a `window.buyProvider` whose `isKlever` is `true`. |
+| The Klever Wallet app's browser | A user agent that contains `Klever Browser`, and a `kleverWeb` with `signMessage` and `initialize` or `getWalletAddress`. Nothing else of the app's object is asked. |
+| Anything else with `window.kleverWeb` | Not supported. An ordinary phone browser with a `kleverWeb`, or a `kleverWeb` with `isKlever` and no other mark, is refused. |
+| No `window.kleverWeb` | No wallet: "We can't find the Klever Extension" (on a phone "Open KunaiKash in the Klever Wallet app"), with a link to the Klever site. |
+
+The page listens for the EIP-6963 announcements from load, and asks every wallet to announce itself (`eip6963:requestProvider`)
+when it checks. It checks when it loads, when the player presses Connect or Withdraw, and when he presses "check again" or
+"Done, try again". `connectWallet` checks again before it touches the wallet, so the claim path is covered whatever the page
+did before.
+
+**This is not a security measure.** A page cannot prove which software made these objects: any extension can set the same
+fields and announce the same name, and any browser can send any user agent. The rule keeps the page from talking to wallets
+it was never built or tested against, and nothing more. What protects a claim is the wallet's own screen, which shows the
+transaction before it is approved, and the contract, which pays a sealed balance only to its own address.
+
+The notice above the Connect button, the button's name ("Connect Klever Extension", on a phone "Connect Klever Wallet app"),
+and the no-wallet and not-supported cards carry the plates' words as they are. A window under 900 px gets the phone's words
+(the casino site's own rule for its phone screens), a wider one the desktop's. Connecting here reads an address and signs
+nothing, so the plates' "Nothing was signed" is true on this page as well.
+
+Connecting still needs `initialize` and `getWalletAddress` on the wallet, as it did before this rule: the app's check
+admits a `kleverWeb` that has only one of them (nothing else of the app's object was ever measured), and a connect on such
+an object then fails with its own message.
 
 ## contracts.json
 
@@ -253,7 +290,10 @@ Plain `node --test`, no dependency, no network: the node, the API and the wallet
 config and the link rules, the claim call and both fee routes, the claim's failures (a wallet that cannot connect, a
 balance that cannot be read, a broadcast that fails, a transaction the network refused) with the reason the page shows
 for each, following a sent claim to its verdict on a fake clock (`followClaim`: confirmed, refused, not confirmed in
-time, decided by `finalOf`, replaced, without a hash), requests that give up (a stalled answer included) or meet a 429,
+time, decided by `finalOf`, replaced, without a hash), which wallet the page talks to (the Klever Extension by each of its
+marks, the Klever Wallet app's browser, and every other wallet that answers as Klever refused with nothing called or
+written on it, a missing wallet, an ordinary phone browser with a `kleverWeb`), the connect, no-wallet and not-supported
+cards with their words on a phone and on a desktop, requests that give up (a stalled answer included) or meet a 429,
 a paused contract, the frame check, the reads of the
 views, the state the page shows for every case, every closed contract (the reads in each, the selection, the other-contracts block, the selector, and
 "Nothing to claim" only with no balance anywhere), the amounts and the dates, the markup against the design plate
