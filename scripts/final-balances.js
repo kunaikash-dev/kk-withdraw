@@ -187,7 +187,14 @@ function hashViewOf(phase) {
 // Returns the exit code: 0 the list matches the chain, 1 it does not (or is no list of final balances), 2 not compared.
 async function check(o) {
   const log = o.log;
-  const config = core.validateConfig(readJson(path.join(o.root, "contracts.json"), "contracts.json"));
+  let config;
+  try {
+    config = core.validateConfig(readJson(path.join(o.root, "contracts.json"), "contracts.json"));
+  } catch (error) {
+    // No config, no comparison: that is exit 2, never the mismatch of exit 1.
+    log("Not compared: " + error.message);
+    return 2;
+  }
   const entry = entryOf(config, o.contract);
   if (!entry) {
     log(o.contract + " is not a contract in contracts.json.");

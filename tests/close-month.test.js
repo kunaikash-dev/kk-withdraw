@@ -1,4 +1,8 @@
 "use strict";
+// Found by the pre-push review of 7 Dec 2026: the UTC tests below only failed for local-time getters on a machine east of
+// UTC. A zone fourteen hours ahead makes local and UTC differ on every date used here, on any machine (node --test runs
+// each file in a process of its own).
+process.env.TZ = "Pacific/Kiritimati";
 // When a contract closes or closed, as the selector of contracts and the rows of the other contracts write it under
 // its name: from the contract's own freeze time on chain, per phase. contracts.json's "closed" is optional and never
 // shown; where it differs from the chain, the chain wins.

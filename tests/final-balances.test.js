@@ -361,3 +361,15 @@ test("when the second file cannot be put in place after the first was, the failu
     "remove contracts.json.tmp-" + process.pid,
   ]);
 });
+
+// Found by the pre-push review of 7 Dec 2026: a contracts.json that cannot be read made check exit 1, which means a
+// mismatch; it could not compare, so it exits 2.
+test("check: a contracts.json that is not JSON or not valid is not compared (exit 2)", async () => {
+  for (const text of ["{", JSON.stringify({ contracts: {} })]) {
+    const w = workspace();
+    fs.writeFileSync(path.join(w.dir, "contracts.json"), text);
+    const lines = [];
+    assert.equal(await script.check({ root: w.dir, contract: f.CONTRACT, fetchFn: f.fakeFetch({}).fetchFn, log: (line) => lines.push(line) }), 2, text);
+    assert.match(lines.pop(), /^Not compared: contracts\.json/);
+  }
+});

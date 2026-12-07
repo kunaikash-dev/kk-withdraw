@@ -161,7 +161,8 @@ an object then fails with its own message.
   is closing, make it the default, so a visitor sees its closing state and the link to the casino site first.
 
 The page checks the file before it does anything else: a Klever address with a valid checksum, a name, a close month
-in `YYYY-MM` when there is one, a token id, a whole precision from 0 to 18, and https URLs only (no user, query or fragment). A bad entry stops the page
+in `YYYY-MM` when there is one, a token id, a whole precision from 0 to 18, and https URLs only, without a user (`node`, `api`,
+`explorer` and `site` also without a query or fragment). A bad entry stops the page
 with the reason on screen.
 
 ### Adding a contract
