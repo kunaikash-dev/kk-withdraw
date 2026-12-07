@@ -212,8 +212,9 @@
     contract.listCheck = checking;
     render();
     var result = await K.checkPublishedList(fetchFn, contract.entry, hash);
-    if (contract.sealed && contract.sealed.hash === hash) contract.listCheck = result;
-    else if (contract.listCheck === checking) contract.listCheck = null;
+    // Only the newest check says anything, and only about the seal the page still holds; an overtaken one is dropped.
+    if (contract.listCheck !== checking) return;
+    contract.listCheck = contract.sealed && contract.sealed.hash === hash ? result : null;
   }
 
   // The claim button follows the card, the panels the selection (core.js cardIndex): when the card shows another contract

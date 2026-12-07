@@ -39,12 +39,14 @@ After the button: approve it in the wallet, wait for the network, done (with the
 hash, and the time the network confirmed it; when the contract's own record is what showed it, the time the page saw
 that). The done card says "Nothing more is held for this address" only when the page knows it: see "Every contract"
 below. Cancelled in the wallet,
-or refused by the network: the button comes back ("Try again"), the balance is untouched, and the line under the card
+or refused by the network: the button comes back ("Try again"; not for a contract whose published list does not match
+the chain, see "The page checks it too"), the balance is untouched, and the line under the card
 says why (for example that the wallet holds too little for the fee). Sent but not confirmed within two minutes, or sent
 by a wallet that gave no transaction hash back: the page says so, links the transaction on KleverScan when it has its
 hash, offers no Try again, and keeps checking until the network or the contract decides. A wallet that has not signed
 within 90 seconds of the press on Withdraw (it never answered the approval, or hung before it): the page says "Klever
-Wallet did not answer" and offers Try again, as nothing was sent; if the wallet still answers later, the page goes on
+Wallet did not answer" and offers Try again (with the same exception), as nothing was sent; if the wallet still answers
+later, the page goes on
 with that answer, unless Try again was pressed in the meantime, so a claim is never sent twice. An address with no final
 balance, or one that already withdrew it, sees "Nothing to claim". A browser without a Klever wallet sees how to get one,
 and a browser whose wallet is neither the Klever Extension nor the Klever Wallet app's browser sees "This wallet is not
@@ -314,8 +316,8 @@ published list (the entry's `finalBalances`, not from the browser's cache), hash
 - "The published list does not match the chain" and why, when it hashes to another hash, or is not JSON, or is not a
   list of final balances (the format above: an array, every address a Klever address, every amount a decimal string
   that fits 8 bytes, no address twice). Then the card of that contract shows the balance and the seal, and instead of
-  the Withdraw button: "This page does not offer the withdrawal", why, and that the balance stays in the contract with
-  no deadline. In the rows of the other contracts it reads "List does not match", without a button. A claim that was
+  the Withdraw button (and of Try again after a claim that did not go through or got no answer): "This page does not
+  offer the withdrawal", why, and that the balance stays in the contract with no deadline. In the rows of the other contracts it reads "List does not match", without a button. A claim that was
   already sent is still followed. The contract itself does not depend on the file: "Without this page" below still
   works.
 
