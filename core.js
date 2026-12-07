@@ -857,6 +857,45 @@
     return hexOf(running);
   }
 
+  // The published list checked against the chain (from the seal on): the entry's finalBalances fetched, hashed as the
+  // contract does, and compared with the sealed hash. { state, hash, reason }, the state one of
+  //   verified     it hashes to the sealed hash
+  //   mismatch     it hashes to another hash, or it is no list of final balances (not JSON, or the wrong format)
+  //   unchecked    it is missing or could not be fetched or read: "Not checked yet", and it can be checked again
+  //   unpublished  contracts.json names no list for the contract: nothing to check
+  async function checkPublishedList(fetchFn, entry, sealedHash) {
+    if (!entry.finalBalances) return { state: "unpublished" };
+    var response;
+    try {
+      response = await fetchFn(entry.finalBalances, { cache: "no-cache" });
+    } catch (error) {
+      return { state: "unchecked", reason: "the published list could not be fetched: " + messageOf(error) };
+    }
+    if (!response.ok) return { state: "unchecked", reason: "the published list answered " + response.status };
+    var list;
+    try {
+      list = await response.json();
+    } catch (error) {
+      // A body that is no JSON is a wrong file; a body that stalled or broke off says nothing about the list.
+      if (error && error.name === "SyntaxError") return { state: "mismatch", reason: "The published list is not JSON." };
+      return { state: "unchecked", reason: "the published list could not be read: " + messageOf(error) };
+    }
+    var entries;
+    try {
+      entries = parseFinalList(list);
+    } catch (error) {
+      return { state: "mismatch", reason: "The published list is not a list of final balances: " + messageOf(error) + "." };
+    }
+    var hash = await listHash(entries);
+    if (hash === sealedHash) return { state: "verified", hash: hash };
+    return { state: "mismatch", hash: hash, reason: "The published list hashes to " + shortHash(hash) + ", and the contract sealed " + shortHash(sealedHash) + "." };
+  }
+
+  // The published list of the contract does not match the chain: this page offers no withdrawal from it.
+  function listMismatch(contract) {
+    return !!contract && !!contract.listCheck && contract.listCheck.state === "mismatch";
+  }
+
   // ---- writing numbers and dates ----
 
   function formatUnits(units, precision) {
@@ -1004,7 +1043,8 @@
   }
 
   // The state of the page, one of: loading, unreadable, open, closing, frozen, veto,
-  // nowallet, unsupported, connect, balance, pending, done, none, error (cancelled) and failed.
+  // nowallet, unsupported, connect, balance, blocked (a balance whose published list does not match the chain), pending,
+  // done, none, error (cancelled) and failed.
   // nowallet and unsupported are the two states of a wallet the page cannot use: none answers, or one answers that is neither the Klever
   // Extension nor the browser of the Klever Wallet app (wallet.unsupported, set from walletKind). Both show once the contract is sealed, and
   // in any other phase once a connect was asked for.
@@ -1026,6 +1066,8 @@
     if (s.final.error) return "unreadable";
     var owed = s.final.known && !s.final.claimed && s.final.amount > 0n;
     if (!owed) return "none";
+    // The published list does not match the chain: the balance is shown, with no claim and no Try again.
+    if (s.listCheck && s.listCheck.state === "mismatch") return "blocked";
     if (claim && claim.phase === "cancelled") return "error";
     if (claim && claim.phase === "failed") return "failed";
     return "balance";
@@ -1034,7 +1076,7 @@
   var CARD_OF = {
     loading: "loading", unreadable: "unreadable",
     open: "notyet", closing: "notyet", frozen: "notyet", veto: "notyet",
-    nowallet: "nowallet", unsupported: "unsupported", connect: "connect", balance: "balance", pending: "pending",
+    nowallet: "nowallet", unsupported: "unsupported", connect: "connect", balance: "balance", blocked: "balance", pending: "pending",
     done: "done", none: "none", error: "error", failed: "error"
   };
 
@@ -1183,6 +1225,9 @@
     var phase = phaseOf(contract.status);
     if (paidOut(contract)) {
       row.label = "Nothing to claim";
+    } else if (holds(contract.final) && listMismatch(contract)) {
+      // No Withdraw button for a contract whose published list does not match the chain.
+      row.label = "List does not match";
     } else if (holds(contract.final) && entry.precision !== null) {
       row.can = true;
       row.label = "Withdraw " + formatUnits(contract.final.amount, entry.precision) + " " + entry.token.label;
@@ -1207,7 +1252,7 @@
   function cardModel(contract, s) {
     var entry = contract.entry;
     var network = NETWORKS[entry.network];
-    var state = chooseState({ status: contract.status, wallet: s.wallet, claim: contract.claim, final: contract.final });
+    var state = chooseState({ status: contract.status, wallet: s.wallet, claim: contract.claim, final: contract.final, listCheck: contract.listCheck });
     var phase = phaseOf(contract.status);
     var status = phase === "unknown" ? null : contract.status;
     var precision = entry.precision;
@@ -1240,7 +1285,11 @@
     var amountText = amount !== null && precision !== null ? formatUnits(amount, precision) : "";
     vm.amount = amountText;
     vm.claimLabel = "Withdraw " + amountText + " " + label;
-    vm.claimDisabled = !!s.foreign && !s.confirmed;
+    // A contract whose published list does not match the chain: the warning and its reason instead of the button.
+    vm.claimBlocked = state === "blocked";
+    vm.canClaim = !vm.claimBlocked;
+    vm.blockedReason = vm.claimBlocked ? contract.listCheck.reason : "";
+    vm.claimDisabled = (!!s.foreign && !s.confirmed) || vm.claimBlocked;
 
     var waiting = !!claim && claim.phase === "waiting";
     var unconfirmed = !!claim && claim.phase === "unconfirmed";
@@ -1326,6 +1375,20 @@
       vm.hashShort = shortHash(sealed.hash);
     }
     vm.finalBalancesHref = entry.finalBalances || null;
+
+    // The check of the published list against the sealed hash, under the list it checks. Never verified without it.
+    var check = vm.listShown && contract.listCheck ? contract.listCheck : null;
+    var verdict = check ? check.state : null;
+    vm.listChecking = verdict === "checking";
+    vm.listVerified = verdict === "verified";
+    vm.listVerifiedHash = vm.listVerified ? shortHash(check.hash) : "";
+    vm.listUnchecked = verdict === "unchecked" || verdict === "unpublished";
+    vm.listRetry = verdict === "unchecked";
+    vm.listUncheckedText = "";
+    if (verdict === "unchecked") vm.listUncheckedText = "Not checked yet: " + check.reason + ".";
+    if (verdict === "unpublished") vm.listUncheckedText = "Not checked yet: no list is published for this contract yet.";
+    vm.listMismatch = verdict === "mismatch";
+    vm.listMismatchReason = vm.listMismatch ? check.reason : "";
   }
 
   // One sentence per card for the screen reader's live region. It never carries the countdown, so the region speaks
@@ -1337,7 +1400,7 @@
       case "nowallet": return vm.noWalletTitle;
       case "unsupported": return "This wallet is not supported";
       case "connect": return "Withdraw your final balance";
-      case "balance": return "Your final balance is " + vm.amount + " " + vm.token;
+      case "balance": return vm.claimBlocked ? "This page does not offer the withdrawal" : "Your final balance is " + vm.amount + " " + vm.token;
       case "pending": return vm.pendingTitle;
       case "done": return vm.doneTitle;
       case "none": return "This address has no final balance";
@@ -1436,6 +1499,8 @@
     readFinals: readFinals,
     parseFinalList: parseFinalList,
     listHash: listHash,
+    checkPublishedList: checkPublishedList,
+    listMismatch: listMismatch,
     formatUnits: formatUnits,
     formatUtc: formatUtc,
     formatLeft: formatLeft,

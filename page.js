@@ -180,12 +180,13 @@
     if (model.wallet.address === address) contract.final = finals[0];
   }
 
-  // The sealed list is read for the contract the panels show, when it is shown.
+  // The sealed list is read for the contract the panels show, when it is shown, and the published list checked against it.
   async function ensureSealed(contract, again) {
     if (!contract) return;
     var phase = K.phaseOf(contract.status);
     if (phase !== "veto" && phase !== "sealed") {
       contract.sealed = null;
+      contract.listCheck = null;
       return;
     }
     if (contract.sealed && !again) return;
@@ -194,6 +195,21 @@
     } catch (error) {
       contract.sealed = { error: messageOf(error) };
     }
+    await checkList(contract);
+  }
+
+  // The page's own check of the published list against the sealed hash just read (core.js checkPublishedList). A verdict
+  // reached for a seal the page no longer holds is dropped.
+  async function checkList(contract) {
+    if (!contract.sealed || contract.sealed.error) {
+      contract.listCheck = null;
+      return;
+    }
+    var hash = contract.sealed.hash;
+    contract.listCheck = { state: "checking" };
+    render();
+    var result = await K.checkPublishedList(fetchFn, contract.entry, hash);
+    if (contract.sealed && contract.sealed.hash === hash) contract.listCheck = result;
   }
 
   // After the balances are read: the first contract with a balance to claim, unless the selected one has one.
@@ -243,6 +259,7 @@
     if (next.stale) {
       contract.sealed = null;
       contract.final = null;
+      contract.listCheck = null;
     }
     if (contract === contractAt(model.selected)) await ensureSealed(contract);
     if (next.readFinal) await readFinalOf(contract);
@@ -390,6 +407,11 @@
     var final = contract.final;
     if (!final || final.error || !final.known || final.claimed) return;
     if (claimOnItsWay()) return;
+    // The published list of this contract does not match the chain: no claim from this page.
+    if (K.listMismatch(contract)) {
+      render();
+      return;
+    }
     model.note = "";
     if (model.foreign && !model.confirmed) {
       model.note = K.FOREIGN;
@@ -494,7 +516,7 @@
     try {
       var chosen = K.selectContracts(K.validateConfig(raw), window.location.search);
       model.contracts = chosen.list.map(function (entry) {
-        return { entry: entry, status: null, sealed: null, final: null, claim: null };
+        return { entry: entry, status: null, sealed: null, final: null, claim: null, listCheck: null };
       });
       model.selected = chosen.selected;
       model.foreign = chosen.foreign;
@@ -529,6 +551,7 @@
   on("claim", claim);
   on("retry-claim", claim);
   on("reread", readAll);
+  on("recheck-list", function () { return checkList(contractAt(model.selected)).then(render); });
   on("copy-contract", function () { copy("contract", vm && vm.contract); });
   on("copy-hash", function () { copy("hash", vm && vm.hash); });
   var tickBox = document.getElementById("foreign-ok");

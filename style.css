@@ -28,6 +28,9 @@ button,a{font:inherit}
 .wd-k{font-size:13px;color:#8b97c9;flex:none}
 .wd-v{font-size:13px;color:#fff;text-align:right;min-width:0;overflow-wrap:anywhere}
 .wd-copy{flex:none;display:grid;place-items:center;min-width:44px;height:44px;padding:0 10px;border-radius:10px;border:1px solid #2a3570;background:#0c1336;color:#b3bdff;font-size:12.5px;font-weight:700;cursor:pointer}
+/* The page's check of the published list: a quiet line when it matches the chain, a clear box when it does not. */
+.wd-ok{display:flex;align-items:center;gap:8px;font-size:12.5px;line-height:1.5;color:#5fd39c}
+.wd-bad{display:flex;flex-direction:column;gap:6px;padding:12px 14px;border-radius:14px;background:rgba(255,107,138,.10);border:1px solid rgba(255,107,138,.55)}
 .wd-nets{display:none}
 .wd-how{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 .wd-hs{display:flex;gap:12px;align-items:flex-start;padding:16px;border-radius:16px;background:#0c1336;border:1px solid #1f2a63}

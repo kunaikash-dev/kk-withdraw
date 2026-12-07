@@ -4,7 +4,8 @@ A static page for a player of a closed KunaiKash casino contract. It looks for t
 contract of its config and claims a final balance with the contract's `claimFinal` endpoint, straight from the
 contract to the player's wallet. It talks to two things only: the player's Klever wallet (the Klever Extension in a
 desktop browser, or the browser inside the Klever Wallet app on a phone, and no other wallet, see "Which wallets work"),
-and the public Klever node and API of each contract's network. There is no casino server behind it, no library, no build
+and the public Klever node and API of each contract's network; besides them it reads only its own files, among them the
+published list of final balances it checks against the chain. There is no casino server behind it, no library, no build
 step and no dependency.
 
 ## Files
@@ -32,7 +33,7 @@ the casino site; once they are sealed, it connects the wallet and offers the cla
 | open or closing, and paused | Withdrawals are paused: the contract refuses the casino site's withdrawals during a pause, so the page does not send the player there. A closing contract keeps its countdown to the freeze. |
 | frozen, no seal yet | The site stopped at the freeze; the final balances are being sealed. |
 | a seal in its 24-hour veto window | Claims open at the end of the window, with a countdown. The sealed list is already shown. |
-| sealed | Connect the Klever Extension (on a phone, the Klever Wallet app); then the final balance of that address and one button to withdraw it in full. |
+| sealed | Connect the Klever Extension (on a phone, the Klever Wallet app); then the final balance of that address and one button to withdraw it in full, unless the published list does not match the chain (see "The page checks it too"). |
 
 After the button: approve it in the wallet, wait for the network, done (with the transaction when the page has its
 hash, and the time the network confirmed it; when the contract's own record is what showed it, the time the page saw
@@ -252,7 +253,7 @@ the claim: it is not confirmed yet from the start, and `finalOf` alone decides i
 
 All through `POST <node>/vm/query`, at the node of each contract's network: `status` in every contract, `finalOf`
 after connecting in every contract with a sealed list, and the four views of the sealed list for the contract the
-panels show. Every request, to `contracts.json`, the node or the API, gives up after 15 seconds, the reading of its
+panels show. Every request, to `contracts.json`, the node, the API or the published list, gives up after 15 seconds, the reading of its
 answer included; a contract that could not be read shows why, with Try again. The public node and API allow about ten
 requests a minute per address, so an answer of 429 (too many requests) is asked again after 5, 10 and 20 seconds, and
 when a countdown runs out the page reads only the contract's status again (every 30 seconds until it changes, keeping
@@ -289,6 +290,25 @@ and after each page it is SHA-256 of the previous running hash followed by the p
 equal `sealedHash` of the contract; it does only when the file is the list the signers sealed. `listHash` in `core.js`
 computes it this way, and `scripts/final-balances.js check` uses it (see "Publishing the final balances" below).
 
+### The page checks it too
+
+From the seal on (the 24-hour check included), each time the page reads a contract's sealed list it also fetches the
+published list (the entry's `finalBalances`, not from the browser's cache), hashes it as above, and compares it with
+`sealedHash` (`checkPublishedList` in `core.js`). The sealed list panel then says one of:
+
+- "Checking the published list against the chain…" while it does.
+- "Verified against the chain:" and the hash, when the list hashes to the sealed hash. Nothing else is ever "verified".
+- "Not checked yet:" and why, with Check again, when the list is missing or could not be fetched or read (a list
+  pushed a minute ago may not be served yet). Without a `finalBalances` URL: "Not checked yet: no list is published for
+  this contract yet.", without Check again.
+- "The published list does not match the chain" and why, when it hashes to another hash, or is not JSON, or is not a
+  list of final balances (the format above: an array, every address a Klever address, every amount a decimal string
+  that fits 8 bytes, no address twice). Then the card of that contract shows the balance and the seal, and instead of
+  the Withdraw button: "This page does not offer the withdrawal", why, and that the balance stays in the contract with
+  no deadline. In the rows of the other contracts it reads "List does not match", without a button. A claim that was
+  already sent is still followed. The contract itself does not depend on the file: "Without this page" below still
+  works.
+
 ## Without this page
 
 In Klever Wallet or on KleverScan, call the contract's endpoint `claimFinal` with no arguments and no tokens, signed
@@ -321,7 +341,9 @@ views, the state the page shows for every case, every contract (the reads in eac
 on chain (`tests/close-month.test.js`), the done screen with two contracts (both empty, one or both with a balance, one
 paused: `tests/done.test.js`), the button back after a refusal and never while a claim may be on its way
 (`tests/retry.test.js`), the list hash against the play site's pinned vector and `scripts/final-balances.js` (publish and
-check, on fakes: `tests/final-balances.test.js`), the amounts and the dates, the markup against the design plate
+check, on fakes: `tests/final-balances.test.js`), the page's own check of the published list (verified, mismatch, missing,
+wrong format, and no claim button on a mismatch: `tests/list-check.test.js`), the amounts and the dates, the markup
+against the design plate
 (and the rules below its 390 px phone and just past the switch to two columns),
 and the files themselves (nothing loaded from another host, no inline script or event handler, every loaded file
 present, a licence beside every font).
@@ -360,7 +382,9 @@ and `panelModel` makes it the link "Download final-balances.json" of the sealed 
    Pages serves them a minute or so later.
 4. `node scripts/final-balances.js check <contract address>` compares the published file at the URL: "matches
    pendingHash" again. Then A9 may seal.
-5. After A9 the same command compares with `sealedHash`, in the 24-hour check and after it: run it once more.
+5. After A9 the same command compares with `sealedHash`, in the 24-hour check and after it: run it once more. The page
+   itself now shows "Verified against the chain" under the sealed list; on a mismatch it offers no withdrawal from that
+   contract (see "The page checks it too").
 
 `check` only reads: the contract's `status`, `pendingHash` or `sealedHash` at the node of `contracts.json`, and the
 list. Exit 0: it matches. Exit 1: it does not, or the file is not a list of final balances. Exit 2: it could not

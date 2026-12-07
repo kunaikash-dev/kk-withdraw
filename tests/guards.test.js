@@ -70,7 +70,7 @@ test("page.js builds every request with the timeout and the 429 waits, follows a
 test("page.js rereads a contract at its deadline through afterReread, and drops the list and the balance of a changed seal", () => {
   assert.match(
     page(),
-    /var next = K\.afterReread\(contract\.status, statuses\[0\], contract\.final\);\n {4}contract\.status = next\.status;\n {4}if \(next\.stale\) \{\n {6}contract\.sealed = null;\n {6}contract\.final = null;\n {4}\}\n {4}if \(contract === contractAt\(model\.selected\)\) await ensureSealed\(contract\);\n {4}if \(next\.readFinal\) await readFinalOf\(contract\);/
+    /var next = K\.afterReread\(contract\.status, statuses\[0\], contract\.final\);\n {4}contract\.status = next\.status;\n {4}if \(next\.stale\) \{\n {6}contract\.sealed = null;\n {6}contract\.final = null;\n {6}contract\.listCheck = null;\n {4}\}\n {4}if \(contract === contractAt\(model\.selected\)\) await ensureSealed\(contract\);\n {4}if \(next\.readFinal\) await readFinalOf\(contract\);/
   );
 });
 

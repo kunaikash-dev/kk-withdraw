@@ -82,8 +82,10 @@
         <span class="wd-cap" style="color: #5fd39c;">Your final balance · <span data-text="cName"></span></span>
         <span style="display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;"><span class="num wd-big" data-text="amount" style="font-size: 44px; font-weight: 700; color: #fff; line-height: 1;"></span><span data-text="token" style="font-size: 18px; font-weight: 700; color: #8b97c9;"></span></span>
         <span style="font-size: 14px; line-height: 1.55; color: #b9c1e6;">Sealed on chain for <span class="num" data-text="addrShort" style="color: #fff;"></span> on <span data-text="sealText"></span>. It goes in full to this same address.</span>
-        <button type="button" class="wd-main" id="claim" data-claim data-text="claimLabel" style="background: #5fd39c; color: #06240f;"></button>
-        <span style="font-size: 12.5px; line-height: 1.5; color: #8b97c9;">Klever Wallet shows the transaction before you approve it. You pay a small network fee in KLV from this wallet, so keep a little KLV in it.</span>
+        <!-- the published list of this contract does not match the chain: no claim from this page (plate of 7 Dec 2026, item 6) -->
+        <span class="wd-bad" data-show="claimBlocked" hidden><span style="font-size: 15px; font-weight: 700; color: #ff6b8a;">This page does not offer the withdrawal</span><span style="font-size: 13.5px; line-height: 1.55; color: #dcd9ed;">The list of final balances published for this contract does not match the hash sealed on chain. Until it does, this page offers no withdrawal from this contract. Your balance stays in the contract, with no deadline.</span><span data-text="blockedReason" style="font-size: 12.5px; line-height: 1.5; color: #b9c1e6; overflow-wrap: anywhere;"></span></span>
+        <button type="button" class="wd-main" id="claim" data-claim data-show="canClaim" data-text="claimLabel" style="background: #5fd39c; color: #06240f;"></button>
+        <span data-show="canClaim" style="font-size: 12.5px; line-height: 1.5; color: #8b97c9;">Klever Wallet shows the transaction before you approve it. You pay a small network fee in KLV from this wallet, so keep a little KLV in it.</span>
         <!-- the page looks in every closed contract of its config for the connected address -->
         <div data-show="showOthers" hidden style="display: flex; flex-direction: column; gap: 8px; padding-top: 14px; border-top: 1px solid #2c3a7c;">
           <span class="wd-cap">In the other contracts</span>
@@ -185,6 +187,11 @@
         <div class="wd-row"><span class="wd-k">Still to claim</span><span class="num wd-v" data-text="sealOpenText"></span></div>
         <div class="wd-row" style="align-items: center;"><span class="wd-k">Hash</span><span style="display: flex; align-items: center; gap: 8px; min-width: 0;"><span class="num wd-v" data-text="hashShort"></span><button type="button" class="wd-copy" id="copy-hash" data-text="copyHashText" aria-label="Copy the sealed hash">Copy</button></span></div>
         <a class="wd-sec" data-show="finalBalancesHref" data-href="finalBalancesHref" hidden target="_blank" rel="noopener">Download final-balances.json</a>
+        <!-- the page's own check of the published list against the sealed hash (plate of 7 Dec 2026, item 6) -->
+        <span data-show="listChecking" hidden style="font-size: 12.5px; line-height: 1.5; color: #8b97c9;">Checking the published list against the chain…</span>
+        <span class="wd-ok" data-show="listVerified" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none;"><path d="M4 12l5 5L20 6"></path></svg><span>Verified against the chain: <span class="num" data-text="listVerifiedHash"></span></span></span>
+        <span data-show="listUnchecked" hidden style="display: flex; align-items: center; justify-content: space-between; gap: 10px;"><span data-text="listUncheckedText" style="font-size: 12.5px; line-height: 1.5; color: #fbbf24; overflow-wrap: anywhere;"></span><button type="button" class="wd-copy" id="recheck-list" data-show="listRetry" hidden>Check again</button></span>
+        <span class="wd-bad" data-show="listMismatch" hidden><span style="font-size: 13.5px; font-weight: 700; color: #ff6b8a;">The published list does not match the chain</span><span data-text="listMismatchReason" style="font-size: 12.5px; line-height: 1.5; color: #dcd9ed; overflow-wrap: anywhere;"></span></span>
         <span style="font-size: 12.5px; line-height: 1.5; color: #8b97c9;">Find your address and amount in the file, and recompute the hash as the README explains: it must equal the hash sealed in the contract.</span>
         </div>
       </div>
