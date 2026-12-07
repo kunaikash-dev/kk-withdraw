@@ -30,6 +30,8 @@
   var FETCH_TIMEOUT_MS = 15000;
   var TX_RECHECK_MS = 30000;
   var WALLET_WAIT_MS = 2000;
+  // From the press on Withdraw to the wallet's signature: without an answer by then the page offers Try again (core.js runClaim).
+  var WALLET_ANSWER_MS = 90000;
   var WALLET_POLL_MS = 100;
   // The public API allows about ten requests a minute per address and endpoint: one look every six seconds stays under.
   var TX_POLL_MS = 6000;
@@ -427,8 +429,30 @@
       foreign: model.foreign,
       confirmed: model.confirmed,
       address: model.wallet.address,
-      fetchFn: fetchFn
+      fetchFn: fetchFn,
+      answerMs: WALLET_ANSWER_MS,
+      sleep: sleep
     });
+    await settle(contract, amount, outcome);
+  }
+
+  // What the outcome of a claim does to the page: runClaim's, or the late answer of a wallet that did not answer in time.
+  // A late answer is taken only while the page still holds that unanswered claim (Try again replaces it), and taking it
+  // marks the claim on its way in the same turn, so a claim is never sent twice.
+  async function settle(contract, amount, outcome) {
+    if (outcome.phase === "dropped") return;
+    if (outcome.phase === "noanswer") {
+      var silent = { phase: "noanswer", amount: amount };
+      contract.claim = silent;
+      render();
+      var late = await K.lateClaim(outcome.late, function (answer) {
+        if (contract.claim !== silent) return false;
+        contract.claim = answer.phase === "signed" ? { phase: "waiting", amount: amount, hash: null } : silent;
+        render();
+        return true;
+      });
+      return settle(contract, amount, late);
+    }
     if (outcome.phase === "unsupported") {
       contract.claim = null;
       refuseWallet();

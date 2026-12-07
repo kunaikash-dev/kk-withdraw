@@ -35,6 +35,7 @@
   var UNSUPPORTED = "This wallet is not supported";
   var NO_HASH = "Klever Wallet gave no transaction hash back, so this page cannot look the transaction up. It keeps checking the contract until your balance shows claimed.";
   var NOT_CONFIRMED = "Sent, but the network has not confirmed it within two minutes. This page keeps checking the contract; you can follow the transaction on KleverScan.";
+  var NO_ANSWER = "Klever Wallet gave no answer within 90 seconds, so nothing was sent. If you approve it in the wallet after all, this page goes on with it; otherwise, try again.";
   var FRAMED = "This page does not run inside another page. Open it in a browser tab of its own.";
   var HOLDS_NONE = /does not have asset with id/;
 
@@ -565,8 +566,27 @@
   // One claim, from the check of the address to the broadcast. The phase it returns:
   // refused (a contract outside the list, not confirmed), moved (the wallet changed address),
   // failed (no fee route, or the node or the wallet refused), cancelled (not signed), waiting (sent), unsupported (the wallet is not one the
-  // page supports, and nothing was asked of it).
+  // page supports, and nothing was asked of it), noanswer (no signature within o.answerMs of the start, so nothing was sent).
+  // With o.answerMs and o.sleep the wallet has that long from the start to its signature; a broadcast after a signature is
+  // never cut off. A noanswer carries late, the outcome the claim reaches after all, for lateClaim.
   async function runClaim(o) {
+    var prepared = prepareClaim(o);
+    var ready = o.answerMs ? await Promise.race([prepared, o.sleep(o.answerMs).then(function () { return null; })]) : await prepared;
+    if (ready === null) return { phase: "noanswer", reason: NO_ANSWER, late: prepared };
+    return ready.phase === "signed" ? broadcastClaim(ready.surface, ready.signed) : ready;
+  }
+
+  // A wallet's late answer after noanswer. take(outcome) is the page's: true when the page still holds the claim that went
+  // unanswered, which it then marks on its way in that same call; false when Try again started another claim since, and the
+  // answer is dropped, never sent. A late signature is broadcast in the same turn as take, so nothing can come between them.
+  async function lateClaim(late, take) {
+    var outcome = await late;
+    if (!take(outcome)) return { phase: "dropped" };
+    return outcome.phase === "signed" ? broadcastClaim(outcome.surface, outcome.signed) : outcome;
+  }
+
+  // The claim up to the wallet's signature: an outcome that ends it, or { phase: "signed", surface, signed }.
+  async function prepareClaim(o) {
     if (o.foreign && !o.confirmed) return { phase: "refused", reason: FOREIGN };
     var connected;
     try {
@@ -590,7 +610,6 @@
     var call = claimCall({ contract: o.entry.contract, tokenId: o.entry.token.id, route: decision.route });
     var unsigned;
     var signed;
-    var answer;
     try {
       unsigned = await surface.buildTransaction.apply(surface, [call.contracts, call.data].concat(call.fee));
     } catch (error) {
@@ -601,6 +620,12 @@
     } catch (error) {
       return { phase: "cancelled", reason: messageOf(error) };
     }
+    return { phase: "signed", surface: surface, signed: signed };
+  }
+
+  // The broadcast of a signed claim: waiting (sent, with its hash or none), or failed when the node refused it.
+  async function broadcastClaim(surface, signed) {
+    var answer;
     try {
       answer = await surface.broadcastTransactions([signed]);
     } catch (error) {
@@ -1044,7 +1069,7 @@
 
   // The state of the page, one of: loading, unreadable, open, closing, frozen, veto,
   // nowallet, unsupported, connect, balance, blocked (a balance whose published list does not match the chain), pending,
-  // done, none, error (cancelled) and failed.
+  // done, none, error (cancelled), failed and noanswer (no answer from the wallet within its time, nothing sent).
   // nowallet and unsupported are the two states of a wallet the page cannot use: none answers, or one answers that is neither the Klever
   // Extension nor the browser of the Klever Wallet app (wallet.unsupported, set from walletKind). Both show once the contract is sealed, and
   // in any other phase once a connect was asked for.
@@ -1068,6 +1093,7 @@
     if (!owed) return "none";
     // The published list does not match the chain: the balance is shown, with no claim and no Try again.
     if (s.listCheck && s.listCheck.state === "mismatch") return "blocked";
+    if (claim && claim.phase === "noanswer") return "noanswer";
     if (claim && claim.phase === "cancelled") return "error";
     if (claim && claim.phase === "failed") return "failed";
     return "balance";
@@ -1077,7 +1103,14 @@
     loading: "loading", unreadable: "unreadable",
     open: "notyet", closing: "notyet", frozen: "notyet", veto: "notyet",
     nowallet: "nowallet", unsupported: "unsupported", connect: "connect", balance: "balance", blocked: "balance", pending: "pending",
-    done: "done", none: "none", error: "error", failed: "error"
+    done: "done", none: "none", error: "error", failed: "error", noanswer: "error"
+  };
+
+  // The title and the line of the card for a claim that did not go through, per state.
+  var NOT_WITHDRAWN = {
+    failed: ["The network did not take it", "The transaction did not go through, for example because the wallet had too little KLV for the fee. Add a little KLV and try again."],
+    noanswer: ["Klever Wallet did not answer", NO_ANSWER],
+    error: ["You did not approve it", "The withdrawal was cancelled in Klever Wallet. Nothing was sent."]
   };
 
   var STATE_TEXT = {
@@ -1311,11 +1344,9 @@
     var ny = notYet(phase, status, s.now, freezeText, entry);
     Object.keys(ny).forEach(function (key) { vm[key] = ny[key]; });
 
-    var failed = state === "failed";
-    vm.errTitle = failed ? "The network did not take it" : "You did not approve it";
-    vm.errLine = failed
-      ? "The transaction did not go through, for example because the wallet had too little KLV for the fee. Add a little KLV and try again."
-      : "The withdrawal was cancelled in Klever Wallet. Nothing was sent.";
+    var words = NOT_WITHDRAWN[state] || NOT_WITHDRAWN.error;
+    vm.errTitle = words[0];
+    vm.errLine = words[1];
     vm.untouched = amountText + " " + label;
     // Why a claim did not go through, on the line under the plate's card. A note of the page itself comes first.
     if (!vm.note && (state === "failed" || state === "error") && claim && typeof claim.reason === "string") vm.note = claim.reason;
@@ -1462,6 +1493,8 @@
     lookAtWallet: lookAtWallet,
     listenForWallets: listenForWallets,
     NOT_CONFIRMED: NOT_CONFIRMED,
+    NO_ANSWER: NO_ANSWER,
+    lateClaim: lateClaim,
     FRAMED: FRAMED,
     NO_HASH: NO_HASH,
     timedFetch: timedFetch,

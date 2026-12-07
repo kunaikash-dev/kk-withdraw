@@ -42,7 +42,10 @@ below. Cancelled in the wallet,
 or refused by the network: the button comes back ("Try again"), the balance is untouched, and the line under the card
 says why (for example that the wallet holds too little for the fee). Sent but not confirmed within two minutes, or sent
 by a wallet that gave no transaction hash back: the page says so, links the transaction on KleverScan when it has its
-hash, offers no Try again, and keeps checking until the network or the contract decides. An address with no final
+hash, offers no Try again, and keeps checking until the network or the contract decides. A wallet that has not signed
+within 90 seconds of the press on Withdraw (it never answered the approval, or hung before it): the page says "Klever
+Wallet did not answer" and offers Try again, as nothing was sent; if the wallet still answers later, the page goes on
+with that answer, unless Try again was pressed in the meantime, so a claim is never sent twice. An address with no final
 balance, or one that already withdrew it, sees "Nothing to claim". A browser without a Klever wallet sees how to get one,
 and a browser whose wallet is neither the Klever Extension nor the Klever Wallet app's browser sees "This wallet is not
 supported" and what to do (see "Which wallets work").
@@ -222,6 +225,13 @@ and data the base64 of the text `claimFinal` (`Y2xhaW1GaW5hbA==`). Before it con
 provider to `{ api, node }` of the contract's network. Right before the claim it reads the wallet's address again; if
 it changed, the page shows that address's balance and builds nothing.
 
+From the press on Withdraw to the wallet's signature the wallet has 90 seconds (`runClaim` in `core.js`, the wait set
+in `page.js`). Without a signature by then the claim is `noanswer`: nothing was broadcast, and Try again starts a new
+request. The first request still runs in the wallet: when it answers after all, `lateClaim` hands the answer to the page,
+which takes it only while it still holds that unanswered claim, marking it on its way in the same turn, and drops it
+once Try again replaced it. A late signature is broadcast once and followed like any other; a broadcast after a timely
+signature is never cut off.
+
 ### Who pays the fee
 
 The player pays the fee. The estimate is 12 368 148 KLV minor units (`CLAIM_FEE_KLV` in `core.js`, the `claimFinal`
@@ -342,7 +352,8 @@ on chain (`tests/close-month.test.js`), the done screen with two contracts (both
 paused: `tests/done.test.js`), the button back after a refusal and never while a claim may be on its way
 (`tests/retry.test.js`), the list hash against the play site's pinned vector and `scripts/final-balances.js` (publish and
 check, on fakes: `tests/final-balances.test.js`), the page's own check of the published list (verified, mismatch, missing,
-wrong format, and no claim button on a mismatch: `tests/list-check.test.js`), the amounts and the dates, the markup
+wrong format, and no claim button on a mismatch: `tests/list-check.test.js`), a wallet that never answers (90 seconds,
+a late answer taken once or dropped: `tests/no-answer.test.js`), the amounts and the dates, the markup
 against the design plate
 (and the rules below its 390 px phone and just past the switch to two columns),
 and the files themselves (nothing loaded from another host, no inline script or event handler, every loaded file
