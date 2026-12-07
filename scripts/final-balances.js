@@ -36,6 +36,11 @@ function readJson(file, what) {
   }
 }
 
+// The entry of a contract in contracts.json, or null: only the file's own keys, never an inherited name such as "constructor".
+function entryOf(config, contract) {
+  return Object.prototype.hasOwnProperty.call(config.contracts, contract) ? config.contracts[contract] : null;
+}
+
 function sumOf(entries) {
   return entries.reduce((sum, entry) => sum + entry.amount, 0n);
 }
@@ -46,26 +51,45 @@ function listText(balances) {
   return "[\n" + balances.map((item) => "  " + JSON.stringify({ address: item.address, amount: item.amount })).join(",\n") + "\n]\n";
 }
 
-// contracts.json with one entry's finalBalances set to url, the rest of the text as it was.
+// Where the object that starts at text[open] ends: the index of its closing brace, braces inside strings not counted.
+function objectEnd(text, open) {
+  let depth = 0;
+  let quoted = false;
+  for (let i = open; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c === "\\") i++;
+      else if (c === '"') quoted = false;
+    } else if (c === '"') quoted = true;
+    else if (c === "{") depth++;
+    else if (c === "}" && --depth === 0) return i;
+  }
+  return -1;
+}
+
+// contracts.json with one entry's finalBalances set to url, the rest of the text as it was. Only that entry's own
+// object is searched, so another entry's value is never touched.
 function withFinalBalances(text, contract, url) {
-  const key = text.indexOf('"' + contract + '": {');
-  if (key < 0) throw new Error("contracts.json has no entry " + contract);
-  const field = /"finalBalances":\s*(null|"[^"\n]*")/g;
-  field.lastIndex = key;
-  const found = field.exec(text);
-  if (!found) throw new Error("contracts.json: the entry " + contract + " has no finalBalances");
-  return text.slice(0, found.index) + '"finalBalances": ' + JSON.stringify(url) + text.slice(found.index + found[0].length);
+  const key = new RegExp('"' + contract + '"\\s*:\\s*\\{').exec(text);
+  if (!key) throw new Error("contracts.json has no entry " + contract);
+  const open = key.index + key[0].length - 1;
+  const body = text.slice(open, objectEnd(text, open) + 1);
+  const found = /"finalBalances"\s*:\s*(null|"[^"\n]*")/.exec(body);
+  if (!found) throw new Error("contracts.json: the entry " + contract + ' has no finalBalances to set; add "finalBalances": null to it first');
+  const at = open + found.index;
+  return text.slice(0, at) + '"finalBalances": ' + JSON.stringify(url) + text.slice(at + found[0].length);
 }
 
 async function publish(o) {
-  const log = o.log || console.log;
+  const log = o.log;
   const configPath = path.join(o.root, "contracts.json");
   const configText = fs.readFileSync(configPath, "utf8");
   const config = core.validateConfig(JSON.parse(configText));
   const exported = readJson(o.exportPath, "the export " + o.exportPath);
   if (!exported || typeof exported !== "object" || Array.isArray(exported)) throw new Error("the export is not A8's object with a balances array");
-  const contract = String(exported.contract || "");
-  if (!config.contracts[contract]) throw new Error("the export's contract " + contract + " is not a contract in contracts.json");
+  const contract = String(exported.contract ?? "");
+  const entry = entryOf(config, contract);
+  if (!entry) throw new Error("the export's contract " + contract + " is not a contract in contracts.json");
   const entries = core.parseFinalList(exported.balances);
   if (exported.count !== entries.length) throw new Error("the export names " + exported.count + " balances, and holds " + entries.length);
   const total = sumOf(entries);
@@ -84,23 +108,22 @@ async function publish(o) {
   if (!url.pathname.endsWith(tail) || url.search || url.hash) throw new Error("the URL must end in " + tail + ", the file this writes");
 
   const nextText = withFinalBalances(configText, contract, url.href);
-  const next = core.validateConfig(JSON.parse(nextText));
-  if (next.contracts[contract].finalBalances !== url.href) throw new Error("contracts.json would not read the URL back");
+  // The page's own check of the file as it will be (https only, among the rest).
+  core.validateConfig(JSON.parse(nextText));
   const listPath = path.join(o.root, "final-balances", contract + ".json");
   const text = listText(exported.balances);
-  if ((await core.listHash(core.parseFinalList(JSON.parse(text)))) !== hash) throw new Error("the list as written would not hash to " + hash);
 
   fs.mkdirSync(path.dirname(listPath), { recursive: true });
   fs.writeFileSync(listPath, text);
   fs.writeFileSync(configPath, nextText);
   log("Wrote final-balances/" + contract + ".json: " + entries.length + " balances, total " + total + " minor units, hash " + hash + " (the export's).");
-  log("contracts.json: finalBalances of " + config.contracts[contract].name + " is " + url.href + ".");
+  log("contracts.json: finalBalances of " + entry.name + " is " + url.href + ".");
   log("Next: node scripts/final-balances.js check " + contract + " --file final-balances/" + contract + ".json, then commit both and push.");
 }
 
 async function chainHash(fetchFn, entry, name) {
   const rows = await core.vmQuery(fetchFn, entry.node, entry.contract, name, []);
-  const hash = core.hexOf(rows[0] || []);
+  const hash = core.hexOf(rows[0] ?? []);
   if (hash.length !== 64) throw new Error(name + ": the node returned " + hash.length / 2 + " bytes, not 32");
   return hash;
 }
@@ -141,9 +164,9 @@ function hashViewOf(phase) {
 
 // Returns the exit code: 0 the list matches the chain, 1 it does not (or is no list of final balances), 2 not compared.
 async function check(o) {
-  const log = o.log || console.log;
+  const log = o.log;
   const config = core.validateConfig(readJson(path.join(o.root, "contracts.json"), "contracts.json"));
-  const entry = config.contracts[o.contract];
+  const entry = entryOf(config, o.contract);
   if (!entry) {
     log(o.contract + " is not a contract in contracts.json.");
     return 2;
@@ -172,7 +195,7 @@ async function check(o) {
     }
     onChain = await chainHash(o.fetchFn, entry, name);
   } catch (error) {
-    log((name ? name : "The contract's status") + " could not be read: " + error.message + ". The published list hashes to " + hash + ".");
+    log((name ?? "The contract's status") + " could not be read: " + error.message + ". The published list hashes to " + hash + ".");
     return 2;
   }
   if (onChain === hash) {
@@ -183,23 +206,23 @@ async function check(o) {
   return 1;
 }
 
-async function main(argv) {
-  const root = path.join(__dirname, "..");
-  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  const fetchFn = core.politeFetch(core.timedFetch((url, init) => fetch(url, init), FETCH_TIMEOUT_MS), RATE_WAITS_MS, sleep);
+// The command line. io carries root, fetchFn and log; run directly, they are this repository, the network and the console.
+async function main(argv, io) {
   if (argv[0] === "publish" && argv.length === 3) {
-    await publish({ root, exportPath: path.resolve(argv[1]), url: argv[2] });
+    await publish({ root: io.root, exportPath: path.resolve(argv[1]), url: argv[2], log: io.log });
     return 0;
   }
   if (argv[0] === "check" && (argv.length === 2 || (argv.length === 4 && argv[2] === "--file"))) {
-    return check({ root, contract: argv[1].toLowerCase(), file: argv[3] ? path.resolve(argv[3]) : null, fetchFn });
+    return check({ root: io.root, contract: argv[1].toLowerCase(), file: argv[3] ? path.resolve(argv[3]) : null, fetchFn: io.fetchFn, log: io.log });
   }
-  console.log("Usage:\n  node scripts/final-balances.js publish <A8's finalbalances.json> <URL of the published list>\n  node scripts/final-balances.js check <contract address> [--file <list on disk>]");
+  io.log("Usage:\n  node scripts/final-balances.js publish <A8's finalbalances.json> <URL of the published list>\n  node scripts/final-balances.js check <contract address> [--file <list on disk>]");
   return 2;
 }
 
 if (require.main === module) {
-  main(process.argv.slice(2)).then(
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const fetchFn = core.politeFetch(core.timedFetch((url, init) => fetch(url, init), FETCH_TIMEOUT_MS), RATE_WAITS_MS, sleep);
+  main(process.argv.slice(2), { root: path.join(__dirname, ".."), fetchFn, log: console.log }).then(
     (code) => process.exit(code),
     (error) => {
       console.error("Stopped, nothing written: " + error.message);
@@ -208,4 +231,4 @@ if (require.main === module) {
   );
 }
 
-module.exports = { publish, check, listText, withFinalBalances };
+module.exports = { publish, check, main, listText, withFinalBalances };

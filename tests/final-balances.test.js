@@ -104,6 +104,7 @@ test("publish refuses an export that does not add up, a contract not in the list
     [{ count: 16 }, PAGES_URL(f.CONTRACT), /the export names 16 balances, and holds 17/],
     [{ total: "1" }, PAGES_URL(f.CONTRACT), /the export names a total of 1, and its balances add up to/],
     [{ contract: f.address(9) }, PAGES_URL(f.address(9)), /is not a contract in contracts\.json/],
+    [{ contract: "constructor" }, PAGES_URL("constructor"), /the export's contract constructor is not a contract in contracts\.json/],
     [{ balances: [{ address: "klv1", amount: "1" }] }, PAGES_URL(f.CONTRACT), /entry 1/],
     [{}, "https://kunaikash-dev.github.io/kk-withdraw/final-balances/other.json", /must end in \/final-balances\/klv1/],
     [{}, "http://kunaikash-dev.github.io/kk-withdraw/final-balances/" + f.CONTRACT + ".json", /not an https URL/],
@@ -206,4 +207,120 @@ test("check --file compares a list on disk before it is pushed", async () => {
   fs.writeFileSync(path.join(w.dir, "broken.json"), "[{");
   const broken = await script.check({ root: w.dir, contract: f.CONTRACT, file: path.join(w.dir, "broken.json"), fetchFn: net.fetchFn, log: () => {} });
   assert.equal(broken, 1, "a file that is not JSON is no list: a mismatch");
+});
+
+// ---- every other road through the script ----
+
+test("publish writes an empty list as [] with the empty list's hash", async () => {
+  const w = workspace({ count: 0, total: "0", hash: EMPTY, balances: [] });
+  await script.publish({ root: w.dir, exportPath: w.exportPath, url: PAGES_URL(f.CONTRACT), log: () => {} });
+  assert.equal(fs.readFileSync(w.out, "utf8"), "[]\n");
+  assert.equal(await hashOf(JSON.parse(fs.readFileSync(w.out, "utf8"))), EMPTY);
+});
+
+test("publish refuses an export that is not A8's object, or names no contract, and a URL that is not one", async () => {
+  for (const [body, reason] of [["[]", /not A8's object/], ["null", /not A8's object/], ["{ \"balances\": [] }", /the export's contract +is not a contract in contracts\.json/]]) {
+    const w = workspace();
+    fs.writeFileSync(w.exportPath, body);
+    await assert.rejects(script.publish({ root: w.dir, exportPath: w.exportPath, url: PAGES_URL(f.CONTRACT), log: () => {} }), reason, body);
+    assert.equal(fs.existsSync(w.out), false);
+  }
+  const w = workspace();
+  await assert.rejects(script.publish({ root: w.dir, exportPath: w.exportPath, url: "final-balances/" + f.CONTRACT + ".json", log: () => {} }), /is not a URL/);
+  await assert.rejects(script.publish({ root: w.dir, exportPath: path.join(w.dir, "missing.json"), url: PAGES_URL(f.CONTRACT), log: () => {} }), /could not be read/);
+  assert.equal(fs.existsSync(w.out), false);
+});
+
+test("publish finds the entry in a compact contracts.json, and changes nothing else in it", async () => {
+  const w = workspace();
+  const compact = JSON.stringify(f.goodRaw()) + "\n";
+  fs.writeFileSync(path.join(w.dir, "contracts.json"), compact);
+  await script.publish({ root: w.dir, exportPath: w.exportPath, url: PAGES_URL(f.CONTRACT), log: () => {} });
+  const after = fs.readFileSync(path.join(w.dir, "contracts.json"), "utf8");
+  assert.equal(after, compact.replace('"finalBalances":null', '"finalBalances": "' + PAGES_URL(f.CONTRACT) + '"'));
+});
+
+test("publish refuses an entry without finalBalances and leaves the next entry's alone", async () => {
+  const w = workspace();
+  const raw = f.goodRaw();
+  delete raw.contracts[f.CONTRACT].finalBalances;
+  raw.contracts[f.address(11)] = Object.assign({}, f.goodRaw().contracts[f.CONTRACT], { contract: f.address(11), name: "Testnet 2" });
+  const text = JSON.stringify(raw, null, 2) + "\n";
+  fs.writeFileSync(path.join(w.dir, "contracts.json"), text);
+  await assert.rejects(script.publish({ root: w.dir, exportPath: w.exportPath, url: PAGES_URL(f.CONTRACT), log: () => {} }), /has no finalBalances to set; add "finalBalances": null to it first/);
+  assert.equal(fs.readFileSync(path.join(w.dir, "contracts.json"), "utf8"), text);
+  assert.equal(fs.existsSync(w.out), false);
+});
+
+test("the entry's own object ends at its own brace, also with braces and escaped quotes in a name", () => {
+  const raw = f.goodRaw();
+  raw.contracts[f.CONTRACT].name = 'Testnet } "1" {';
+  const text = JSON.stringify(raw, null, 2);
+  const out = script.withFinalBalances(text, f.CONTRACT, PAGES_URL(f.CONTRACT));
+  assert.equal(JSON.parse(out).contracts[f.CONTRACT].finalBalances, PAGES_URL(f.CONTRACT));
+  assert.equal(JSON.parse(out).contracts[f.CONTRACT].name, 'Testnet } "1" {');
+  assert.throws(() => script.withFinalBalances(text, f.address(9), PAGES_URL(f.CONTRACT)), /contracts\.json has no entry/);
+  assert.throws(() => script.withFinalBalances(text.slice(0, text.indexOf('"finalBalances"')), f.CONTRACT, PAGES_URL(f.CONTRACT)), /has no finalBalances to set/, "a text cut short");
+});
+
+test("check: an unknown contract, no finalBalances, a fetch that fails, an answer that is not JSON", async () => {
+  const w = workspace();
+  const lines = [];
+  const log = (line) => lines.push(line);
+  assert.equal(await script.check({ root: w.dir, contract: f.address(9), fetchFn: f.fakeFetch({}).fetchFn, log }), 2);
+  assert.match(lines.pop(), /is not a contract in contracts\.json/);
+  assert.equal(await script.check({ root: w.dir, contract: "constructor", fetchFn: f.fakeFetch({}).fetchFn, log }), 2, "an inherited name is no entry");
+  assert.match(lines.pop(), /^constructor is not a contract in contracts\.json/);
+  assert.equal(await script.check({ root: w.dir, contract: f.CONTRACT, fetchFn: f.fakeFetch({}).fetchFn, log }), 2);
+  assert.match(lines.pop(), /has no finalBalances for Testnet 1/);
+  await script.publish({ root: w.dir, exportPath: w.exportPath, url: PAGES_URL(f.CONTRACT), log: () => {} });
+  const failing = async () => {
+    throw new Error("no answer within 15 seconds");
+  };
+  assert.equal(await script.check({ root: w.dir, contract: f.CONTRACT, fetchFn: failing, log }), 2);
+  assert.match(lines.pop(), /could not be fetched: no answer within 15 seconds/);
+  const notJson = f.fakeFetch({ get: { [PAGES_URL(f.CONTRACT)]: { ok: true, status: 200, json: async () => JSON.parse("<!doctype html>") } } });
+  assert.equal(await script.check({ root: w.dir, contract: f.CONTRACT, fetchFn: notJson.fetchFn, log }), 1);
+  assert.match(lines.pop(), /MISMATCH: the published list is not JSON/);
+});
+
+test("check: a status or a hash the node cannot give is not compared (exit 2)", async () => {
+  const w = workspace();
+  await script.publish({ root: w.dir, exportPath: w.exportPath, url: PAGES_URL(f.CONTRACT), log: () => {} });
+  const lines = [];
+  const statusFails = f.fakeFetch({ vm: { status: () => f.json(502, null) }, get: { [PAGES_URL(f.CONTRACT)]: f.json(200, VECTOR) } });
+  assert.equal(await script.check({ root: w.dir, contract: f.CONTRACT, fetchFn: statusFails.fetchFn, log: (line) => lines.push(line) }), 2);
+  assert.match(lines.pop(), /^The contract's status could not be read: status: the node answered 502/);
+  const answers = chain("sealed", {});
+  answers.vm.sealedHash = [];
+  answers.get = { [PAGES_URL(f.CONTRACT)]: f.json(200, VECTOR) };
+  assert.equal(await script.check({ root: w.dir, contract: f.CONTRACT, fetchFn: f.fakeFetch(answers).fetchFn, log: (line) => lines.push(line) }), 2);
+  assert.match(lines.pop(), /^sealedHash could not be read: sealedHash: the node returned 0 bytes, not 32/);
+});
+
+test("the command line: usage, check and publish dispatch, with the repository and the network passed in", async () => {
+  const w = workspace();
+  const lines = [];
+  const io = { root: w.dir, fetchFn: f.fakeFetch(chain("frozen", { pendingHash: VECTOR_HASH })).fetchFn, log: (line) => lines.push(line) };
+  assert.equal(await script.main([], io), 2);
+  assert.match(lines.pop(), /^Usage:/);
+  assert.equal(await script.main(["check"], io), 2, "check needs a contract");
+  assert.equal(await script.main(["publish", w.exportPath, PAGES_URL(f.CONTRACT)], io), 0);
+  assert.ok(fs.existsSync(w.out));
+  assert.equal(await script.main(["check", f.CONTRACT.toUpperCase(), "--file", w.out], io), 0, "the address in any case, a file on disk");
+  await assert.rejects(script.main(["publish", path.join(w.dir, "missing.json"), PAGES_URL(f.CONTRACT)], io), /could not be read/);
+});
+
+test("run as a command it exits with check's code, and a publish that stops says nothing was written", () => {
+  const { spawnSync } = require("node:child_process");
+  const run = (args) => spawnSync(process.execPath, [path.join(f.ROOT, "scripts", "final-balances.js"), ...args], { encoding: "utf8" });
+  let r = run([]);
+  assert.equal(r.status, 2);
+  assert.match(r.stdout, /^Usage:/);
+  r = run(["check", f.address(9)]);
+  assert.equal(r.status, 2, "an unknown contract: no request is made");
+  assert.match(r.stdout, /is not a contract in contracts\.json/);
+  r = run(["publish", path.join(os.tmpdir(), "kk-final-no-such-export.json"), PAGES_URL(f.CONTRACT)]);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /^Stopped, nothing written: the export .* could not be read/);
 });
