@@ -373,3 +373,12 @@ test("check: a contracts.json that is not JSON or not valid is not compared (exi
     assert.match(lines.pop(), /^Not compared: contracts\.json/);
   }
 });
+
+// Found by the review of the second push: a list whose body stalled after the headers was a mismatch (exit 1); it could
+// not be read, which is exit 2, as the page's own check calls it Not checked yet.
+test("check: a list whose body cannot be read is not compared (exit 2); only a body that is no JSON is a mismatch", async () => {
+  const stalled = { ok: true, status: 200, json: async () => { throw new Error("no answer within 15 seconds"); } };
+  const r = await checking("sealed", { sealedHash: VECTOR_HASH }, stalled);
+  assert.equal(r.code, 2);
+  assert.match(r.lines.pop(), /^The published list could not be read: no answer within 15 seconds/);
+});

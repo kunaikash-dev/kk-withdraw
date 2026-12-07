@@ -206,10 +206,38 @@ const page = () => fs.readFileSync(path.join(f.ROOT, "page.js"), "utf8");
 test("page.js gives the wallet 90 seconds, takes a late answer only while it holds that claim, and settles it like any other", () => {
   const text = page();
   assert.match(text, /var WALLET_ANSWER_MS = 90000;/);
-  assert.match(text, /var outcome = await K\.runClaim\(\{\n {6}host: window,[\s\S]*?\n {6}answerMs: WALLET_ANSWER_MS,\n {6}sleep: sleep\n {4}\}\);\n {4}await settle\(contract, amount, outcome\);/);
+  assert.match(text, /var outcome = await K\.runClaim\(\{\n {6}host: window,[\s\S]*?\n {6}answerMs: WALLET_ANSWER_MS,\n {6}sleep: sleep,\n {6}mayBroadcast: [^\n]*\n {4}\}\);\n {4}await settle\(contract, amount, outcome\);/);
   assert.match(
     text,
-    /if \(outcome\.phase === "noanswer"\) \{\n {6}var silent = \{ phase: "noanswer", amount: amount \};\n {6}contract\.claim = silent;\n {6}render\(\);\n {6}var late = await K\.lateClaim\(outcome\.late, function \(answer\) \{\n {8}if \(contract\.claim !== silent\) return false;\n {8}contract\.claim = answer\.phase === "signed" \? \{ phase: "waiting", amount: amount, hash: null \} : silent;\n {8}render\(\);\n {8}return true;\n {6}\}\);\n {6}return settle\(contract, amount, late\);\n {4}\}/
+    /if \(outcome\.phase === "noanswer"\) \{\n {6}var silent = \{ phase: "noanswer", amount: amount \};\n {6}contract\.claim = silent;\n {6}render\(\);\n {6}var late = await K\.lateClaim\(outcome\.late, function \(answer\) \{\n {8}if \(contract\.claim !== silent\) return false;\n {8}if \(K\.listMismatch\(contract\)\) \{\n {10}contract\.claim = null;\n {10}render\(\);\n {10}return false;\n {8}\}\n {8}contract\.claim = answer\.phase === "signed" \? \{ phase: "waiting", amount: amount, hash: null \} : silent;\n {8}render\(\);\n {8}return true;\n {6}\}\);\n {6}return settle\(contract, amount, late\);\n {4}\}/
   );
   assert.match(text, /if \(outcome\.phase === "dropped"\) return;/);
+});
+
+// The owner's decision of 7 Dec 2026 on the review of the second push: when the page finds, after the press on Withdraw,
+// that the contract's published list does not match the chain, an approval that comes in after that is not sent, in time
+// or late. The block wins over the late-answer rule.
+test("an approval in time is not sent when the page found a mismatch since the press: withheld", { timeout: 5000 }, async () => {
+  const wallet = slowWallet();
+  const timer = clock();
+  let mismatch = false;
+  const run = core.runClaim({ host: wallet.host, entry: entry(), foreign: false, confirmed: false, address: player(), fetchFn: f.fakeFetch({}).fetchFn, answerMs: 90000, sleep: timer.sleep, mayBroadcast: () => !mismatch });
+  await settle();
+  mismatch = true;
+  wallet.approvals[0].resolve({ signed: true });
+  assert.deepEqual(await run, { phase: "withheld" });
+  assert.equal(wallet.sent(), 0, "nothing broadcast");
+  // Without a mismatch the same signature is sent.
+  const other = slowWallet();
+  const again = core.runClaim({ host: other.host, entry: entry(), foreign: false, confirmed: false, address: player(), fetchFn: f.fakeFetch({}).fetchFn, answerMs: 90000, sleep: clock().sleep, mayBroadcast: () => true });
+  await settle();
+  other.approvals[0].resolve({ signed: true });
+  assert.deepEqual(await again, { phase: "waiting", hash: f.TX_HASH });
+});
+
+test("page.js passes the verdict as the last word before a broadcast, in time and late, and a withheld claim leaves the block on screen", () => {
+  const text = page();
+  assert.match(text, /\n {6}answerMs: WALLET_ANSWER_MS,\n {6}sleep: sleep,\n {6}mayBroadcast: function \(\) \{ return !K\.listMismatch\(contract\); \}\n {4}\}\);/);
+  assert.match(text, /if \(contract\.claim !== silent\) return false;\n {8}if \(K\.listMismatch\(contract\)\) \{\n {10}contract\.claim = null;\n {10}render\(\);\n {10}return false;\n {8}\}/, "a late answer after a mismatch is dropped");
+  assert.match(text, /if \(outcome\.phase === "withheld"\) \{\n {6}contract\.claim = null;\n {6}render\(\);\n {6}return;\n {4}\}/);
 });

@@ -198,3 +198,18 @@ test("page.js checks the list of the contract the card shows as well, and a chec
   assert.match(text, /await ensureSealed\(contractAt\(model\.selected\)\);\n {4}render\(\);\n {4}await checkShown\(\);\n {2}\}\n\n {2}async function connect\(\)/, "adopt()");
   assert.match(text, /var checking = \{ state: "checking" \};\n {4}contract\.listCheck = checking;\n {4}render\(\);\n {4}var result = await K\.checkPublishedList\(fetchFn, contract\.entry, hash\);\n {4}\/\/ Only the newest check says anything[^\n]*\n {4}if \(contract\.listCheck !== checking\) return;\n {4}contract\.listCheck = contract\.sealed && contract\.sealed\.hash === hash \? result : null;/, "only the newest check of the seal still held says anything");
 });
+
+// Found by the review of the second push: through a link to a contract outside contracts.json the page never has a list,
+// so "no list is published for this contract yet" promised a check that never comes.
+test("a contract from a link has no published list on this page, and says so without a yet", () => {
+  const other = f.address(9);
+  const chosen = core.selectContracts(core.validateConfig(f.goodRaw()), "?contract=" + other + "&token=" + f.TOKEN + "&network=testnet");
+  chosen.list[0].precision = 6;
+  const vm = core.viewModel({
+    contracts: [{ entry: chosen.list[0], status: SEALED, sealed: LIST, final: OWED, claim: null, listCheck: { state: "unpublished" } }],
+    selected: 0, foreign: true, confirmed: true, wallet: { present: true, asked: true, address: f.address(7) }, note: "", copied: {}, now: Date.UTC(2030, 10, 27, 9, 0),
+  });
+  assert.equal(vm.listUnchecked, true);
+  assert.equal(vm.listRetry, false);
+  assert.equal(vm.listUncheckedText, "Not checked: this page has no published list for a contract outside its list.");
+});

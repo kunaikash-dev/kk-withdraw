@@ -444,22 +444,35 @@
       address: model.wallet.address,
       fetchFn: fetchFn,
       answerMs: WALLET_ANSWER_MS,
-      sleep: sleep
+      sleep: sleep,
+      mayBroadcast: function () { return !K.listMismatch(contract); }
     });
     await settle(contract, amount, outcome);
   }
 
   // What the outcome of a claim does to the page: runClaim's, or the late answer of a wallet that did not answer in time.
-  // A late answer is taken only while the page still holds that unanswered claim (Try again replaces it), and taking it
-  // marks the claim on its way in the same turn, so a claim is never sent twice.
+  // A late answer is taken only while the page still holds that unanswered claim (Try again replaces it) and the contract's
+  // published list was not found not to match since (the block wins, the owner's decision of 7 Dec 2026); taking it marks
+  // the claim on its way in the same turn, so a claim is never sent twice.
   async function settle(contract, amount, outcome) {
     if (outcome.phase === "dropped") return;
+    // Approved in the wallet, but the page found meanwhile that it offers no withdrawal from this contract: nothing was sent.
+    if (outcome.phase === "withheld") {
+      contract.claim = null;
+      render();
+      return;
+    }
     if (outcome.phase === "noanswer") {
       var silent = { phase: "noanswer", amount: amount };
       contract.claim = silent;
       render();
       var late = await K.lateClaim(outcome.late, function (answer) {
         if (contract.claim !== silent) return false;
+        if (K.listMismatch(contract)) {
+          contract.claim = null;
+          render();
+          return false;
+        }
         contract.claim = answer.phase === "signed" ? { phase: "waiting", amount: amount, hash: null } : silent;
         render();
         return true;

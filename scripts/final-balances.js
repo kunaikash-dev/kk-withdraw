@@ -174,7 +174,9 @@ async function listToCheck(o, entry) {
   try {
     return { list: await response.json() };
   } catch (error) {
-    return { code: 1, line: "MISMATCH: the published list is not JSON: " + error.message };
+    // A body that is no JSON is a wrong file; one that stalled or broke off could not be read, as the page says too.
+    if (error && error.name === "SyntaxError") return { code: 1, line: "MISMATCH: the published list is not JSON: " + error.message };
+    return { code: 2, line: "The published list could not be read: " + error.message };
   }
 }
 

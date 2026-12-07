@@ -568,12 +568,17 @@
   // failed (no fee route, or the node or the wallet refused), cancelled (not signed), waiting (sent), unsupported (the wallet is not one the
   // page supports, and nothing was asked of it), noanswer (no signature within o.answerMs of the start, so nothing was sent).
   // With o.answerMs and o.sleep the wallet has that long from the start to its signature; a broadcast after a signature is
-  // never cut off. A noanswer carries late, the outcome the claim reaches after all, for lateClaim.
+  // never cut off. A noanswer carries late, the outcome the claim reaches after all, for lateClaim. With o.mayBroadcast a
+  // signature is sent only when it still says yes at that moment; otherwise the outcome is withheld.
   async function runClaim(o) {
     var prepared = prepareClaim(o);
     var ready = o.answerMs ? await Promise.race([prepared, o.sleep(o.answerMs).then(function () { return null; })]) : await prepared;
     if (ready === null) return { phase: "noanswer", reason: NO_ANSWER, late: prepared };
-    return ready.phase === "signed" ? broadcastClaim(ready.surface, ready.signed) : ready;
+    if (ready.phase !== "signed") return ready;
+    // The page's last word, right before the broadcast: when it found since the press that it offers no withdrawal from
+    // this contract (its published list does not match the chain), the approved claim is withheld and nothing is sent.
+    if (o.mayBroadcast && !o.mayBroadcast()) return { phase: "withheld" };
+    return broadcastClaim(ready.surface, ready.signed);
   }
 
   // A wallet's late answer after noanswer. take(outcome) is the page's: true when the page still holds the claim that went
@@ -1417,7 +1422,10 @@
     vm.listRetry = verdict === "unchecked";
     vm.listUncheckedText = "";
     if (verdict === "unchecked") vm.listUncheckedText = "Not checked yet: " + check.reason + ".";
-    if (verdict === "unpublished") vm.listUncheckedText = "Not checked yet: no list is published for this contract yet.";
+    if (verdict === "unpublished") {
+      // A contract from a link never has a list on this page; one of contracts.json gets its own once it is published.
+      vm.listUncheckedText = s.foreign ? "Not checked: this page has no published list for a contract outside its list." : "Not checked yet: no list is published for this contract yet.";
+    }
     vm.listMismatch = verdict === "mismatch";
     vm.listMismatchReason = vm.listMismatch ? check.reason : "";
   }

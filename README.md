@@ -4,9 +4,10 @@ A static page for a player of a closed KunaiKash casino contract. It looks for t
 contract of its config and claims a final balance with the contract's `claimFinal` endpoint, straight from the
 contract to the player's wallet. It talks to two things only: the player's Klever wallet (the Klever Extension in a
 desktop browser, or the browser inside the Klever Wallet app on a phone, and no other wallet, see "Which wallets work"),
-and the public Klever node and API of each contract's network; besides them it reads only its own files, among them the
-published list of final balances it checks against the chain. There is no casino server behind it, no library, no build
-step and no dependency.
+and the public Klever node and API of each contract's network. Besides them it reads its own files and the published
+list of final balances at the URL `contracts.json` names for a contract (this page's own site, where the procedure below
+publishes it), which it checks against the chain. There is no casino server behind it, no library, no build step and no
+dependency.
 
 ## Files
 
@@ -46,8 +47,8 @@ by a wallet that gave no transaction hash back: the page says so, links the tran
 hash, offers no Try again, and keeps checking until the network or the contract decides. A wallet that has not signed
 within 90 seconds of the press on Withdraw (it never answered the approval, or hung before it): the page says "Klever
 Wallet did not answer" and offers Try again (with the same exception), as nothing was sent; if the wallet still answers
-later, the page goes on
-with that answer, unless Try again was pressed in the meantime, so a claim is never sent twice. An address with no final
+later, the page goes on with that answer, unless Try again was pressed in the meantime or the page found since that the
+contract's published list does not match the chain, so a claim is never sent twice. An address with no final
 balance, or one that already withdrew it, sees "Nothing to claim". A browser without a Klever wallet sees how to get one,
 and a browser whose wallet is neither the Klever Extension nor the Klever Wallet app's browser sees "This wallet is not
 supported" and what to do (see "Which wallets work").
@@ -232,7 +233,9 @@ in `page.js`). Without a signature by then the claim is `noanswer`: nothing was 
 request. The first request still runs in the wallet: when it answers after all, `lateClaim` hands the answer to the page,
 which takes it only while it still holds that unanswered claim, marking it on its way in the same turn, and drops it
 once Try again replaced it. A late signature is broadcast once and followed like any other; a broadcast after a timely
-signature is never cut off.
+signature is never cut off. Right before any broadcast, in time or late, the page has the last word (`mayBroadcast`):
+when it found since the press that the contract's published list does not match the chain, the approved claim is
+withheld and nothing is sent (the owner's decision of 7 Dec 2026: the block wins).
 
 ### Who pays the fee
 
@@ -312,13 +315,16 @@ published list (the entry's `finalBalances`, not from the browser's cache), hash
 - "Verified against the chain:" and the hash, when the list hashes to the sealed hash. Nothing else is ever "verified".
 - "Not checked yet:" and why, with Check again, when the list is missing or could not be fetched or read (a list
   pushed a minute ago may not be served yet). Without a `finalBalances` URL: "Not checked yet: no list is published for
-  this contract yet.", without Check again.
+  this contract yet.", without Check again; for a contract from a link, which never has a list here: "Not checked:
+  this page has no published list for a contract outside its list."
 - "The published list does not match the chain" and why, when it hashes to another hash, or is not JSON, or is not a
   list of final balances (the format above: an array, every address a Klever address, every amount a decimal string
   that fits 8 bytes, no address twice). Then the card of that contract shows the balance and the seal, and instead of
   the Withdraw button (and of Try again after a claim that did not go through or got no answer): "This page does not
-  offer the withdrawal", why, and that the balance stays in the contract with no deadline. In the rows of the other contracts it reads "List does not match", without a button. A claim that was
-  already sent is still followed. The contract itself does not depend on the file: "Without this page" below still
+  offer the withdrawal", why, and that the balance stays in the contract with no deadline. In the rows of the other
+  contracts it reads "List does not match", without a button. A claim that was already sent is still followed; an
+  approval that comes in after the mismatch was found, in time or late, is not sent.
+  The contract itself does not depend on the file: "Without this page" below still
   works.
 
 ## Without this page
