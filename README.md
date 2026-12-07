@@ -17,6 +17,7 @@ step and no dependency.
 | `style.css` | The look, from the design plate, and the fonts. Narrower than the plate's phone (390 px), the Withdraw label beside the logo gives way, so the bar fits the screen down to 300 px. Below 390 px, and in two columns up to about 974 px, the balance's big amount shrinks with the window, so a seven-digit balance with six decimals fits its card; a longer one wraps. |
 | `contracts.json` | The config per contract. |
 | `fonts/` | Archivo Black, IBM Plex Mono and IBM Plex Sans (latin), each with its licence (`OFL.txt`). |
+| `scripts/final-balances.js` | For the owner, between A8 and A9: writes the published list from A8's export and compares a published list with the hash on chain (see "Publishing the final balances"). The page does not load it. |
 | `tests/` | The tests: `npm test`, which is `node --test`. They run offline. |
 | `.nojekyll` | So GitHub Pages serves the files as they are. |
 
@@ -281,7 +282,8 @@ The sealed hash follows the array order, so do not sort the file. An empty list 
 entries; the last page may be shorter. Each entry is the 32 address bytes followed by the amount as 8 bytes,
 big-endian, with nothing between them. A page hash is SHA-256 of that page. The running hash starts as 32 zero bytes,
 and after each page it is SHA-256 of the previous running hash followed by the page hash. The last running hash must
-equal `sealedHash` of the contract; it does only when the file is the list the signers sealed.
+equal `sealedHash` of the contract; it does only when the file is the list the signers sealed. `listHash` in `core.js`
+computes it this way, and `scripts/final-balances.js check` uses it (see "Publishing the final balances" below).
 
 ## Without this page
 
@@ -314,7 +316,8 @@ views, the state the page shows for every case, every contract (the reads in eac
 "Nothing to claim" only with no balance anywhere), the line under each contract's name per phase from its freeze time
 on chain (`tests/close-month.test.js`), the done screen with two contracts (both empty, one or both with a balance, one
 paused: `tests/done.test.js`), the button back after a refusal and never while a claim may be on its way
-(`tests/retry.test.js`), the amounts and the dates, the markup against the design plate
+(`tests/retry.test.js`), the list hash against the play site's pinned vector and `scripts/final-balances.js` (publish and
+check, on fakes: `tests/final-balances.test.js`), the amounts and the dates, the markup against the design plate
 (and the rules below its 390 px phone and just past the switch to two columns),
 and the files themselves (nothing loaded from another host, no inline script or event handler, every loaded file
 present, a licence beside every font).
@@ -326,6 +329,38 @@ Besides the page, this repository publishes the final balances of each closed co
 deliberate exception, decided on 14 November, to the rule that keeps a running deployment's balances off GitHub. The
 list is the public proof players check against the sealed hash, and every amount in it can already be read on chain
 through `finalOf`.
+
+### Publishing the final balances (between A8 and A9)
+
+The owner publishes the list between A8 of the closing procedure (the final balances are uploaded) and A9 (they are
+sealed), from A8's export `runs/launch-<run>/finalbalances.json` in the casino repository. The page reads the list
+through the entry's `finalBalances` in `contracts.json`: `validateConfig` in `core.js` accepts `null` or an https URL,
+and `panelModel` makes it the link "Download final-balances.json" of the sealed list. From this repository:
+
+1. Write the list and set its URL:
+
+   ```sh
+   node scripts/final-balances.js publish <casino repository>/runs/launch-<run>/finalbalances.json https://kunaikash-dev.github.io/kk-withdraw/final-balances/<contract address>.json
+   ```
+
+   It checks A8's export first, as A8 did: its contract is in `contracts.json`, every balance is an address and a
+   whole amount that fits 8 bytes, no address twice, and its `count`, `total` and `hash` agree with its own balances.
+   Then it writes `final-balances/<contract address>.json` (A8's `balances`, unchanged and in their order, one per
+   line) and sets that entry's `finalBalances` to the URL, which must end in `/final-balances/<contract address>.json`.
+   When any check fails it writes nothing.
+2. Compare it with the chain before it is pushed:
+   `node scripts/final-balances.js check <contract address> --file final-balances/<contract address>.json`. Before the
+   seal it compares with `pendingHash`, the hash of the list A8 uploaded. It must say "matches pendingHash" (exit 0).
+   On a mismatch (exit 1) do not push and do not seal: the export is not the list on chain.
+3. `npm test`, then commit `final-balances/<contract address>.json` and `contracts.json` together, and push. GitHub
+   Pages serves them a minute or so later.
+4. `node scripts/final-balances.js check <contract address>` compares the published file at the URL: "matches
+   pendingHash" again. Then A9 may seal.
+5. After A9 the same command compares with `sealedHash`, in the 24-hour check and after it: run it once more.
+
+`check` only reads: the contract's `status`, `pendingHash` or `sealedHash` at the node of `contracts.json`, and the
+list. Exit 0: it matches. Exit 1: it does not, or the file is not a list of final balances. Exit 2: it could not
+compare (the list or the node could not be read, the pending hash is not finished, or the contract has not frozen).
 
 ## Hosting
 

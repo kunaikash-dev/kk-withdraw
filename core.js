@@ -790,6 +790,61 @@
     }));
   }
 
+  // ---- the published list of final balances ----
+
+  // The list the signers seal is published as final-balances/<contract>.json: A8's balances, unchanged and in order.
+  var SEAL_PAGE = 16; // entries per page of the sealed hash (SEAL_PAGE in the contract)
+  var EMPTY_LIST_HASH = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"; // SHA-256 of no bytes
+  var U64_MAX = (1n << 64n) - 1n;
+
+  // The published list, entry by entry, in its order: a JSON array of { address, amount }, the address a Klever address,
+  // the amount a decimal string of minor units that fits 8 bytes, no address twice. Returns [{ bytes, amount }], or
+  // throws why the list is not one the seal can hash.
+  function parseFinalList(list) {
+    if (!Array.isArray(list)) throw new Error("the list is not a JSON array");
+    var seen = {};
+    return list.map(function (item, i) {
+      var where = "entry " + (i + 1);
+      if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error(where + " is not an object");
+      if (typeof item.address !== "string") throw new Error(where + " has no address");
+      var bytes;
+      try {
+        bytes = decodeAddress(item.address);
+      } catch (error) {
+        throw new Error(where + ": " + messageOf(error));
+      }
+      if (typeof item.amount !== "string" || !/^[0-9]+$/.test(item.amount)) throw new Error(where + " has no amount as a decimal string");
+      var amount = BigInt(item.amount);
+      if (amount > U64_MAX) throw new Error(where + ": the amount does not fit 8 bytes");
+      var key = hexOf(bytes);
+      if (seen[key]) throw new Error(where + ": the address is in the list twice");
+      seen[key] = true;
+      return { bytes: bytes, amount: amount };
+    });
+  }
+
+  async function sha256(bytes) {
+    return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new Uint8Array(bytes))));
+  }
+
+  // The hash the contract seals over the list, in the list's order (the contract's advance_pending_hash, and sealHash in
+  // the play site's repository, src/chain/protocol6/hash.ts): pages of 16 entries, each entry the 32 address bytes and
+  // the amount as 8 bytes big-endian; the running hash starts as 32 zero bytes and becomes SHA-256 of itself followed by
+  // the SHA-256 of the page. An empty list hashes to SHA-256 of no bytes. Lowercase hex.
+  async function listHash(entries) {
+    if (entries.length === 0) return EMPTY_LIST_HASH;
+    var running = new Array(32).fill(0);
+    for (var start = 0; start < entries.length; start += SEAL_PAGE) {
+      var page = [];
+      entries.slice(start, start + SEAL_PAGE).forEach(function (entry) {
+        page = page.concat(entry.bytes);
+        for (var shift = 56n; shift >= 0n; shift -= 8n) page.push(Number((entry.amount >> shift) & 255n));
+      });
+      running = await sha256(running.concat(await sha256(page)));
+    }
+    return hexOf(running);
+  }
+
   // ---- writing numbers and dates ----
 
   function formatUnits(units, precision) {
@@ -1366,6 +1421,8 @@
     readPrecision: readPrecision,
     readStatuses: readStatuses,
     readFinals: readFinals,
+    parseFinalList: parseFinalList,
+    listHash: listHash,
     formatUnits: formatUnits,
     formatUtc: formatUtc,
     formatLeft: formatLeft,
