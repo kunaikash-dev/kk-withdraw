@@ -7,7 +7,8 @@ This note is public with the page: it names no local path and no balance.
 - Published to `main` with the owner's approval of 7 Dec 2026, after the pre-push review below: `a191abc` (16 Nov, the
   Klever-only connect), the commits of items 1 to 4, the fixes the review asked for, and this note.
 - Items 6 and 7 of the round (the page checks the published list itself; a wallet that never answers), built from the
-  plates the owner accepted on 7 Dec 2026, follow in a second push before claims open.
+  plates the owner accepted on 7 Dec 2026, followed in a second push before claims open, after their own pre-push
+  review and the owner's approval (see "Items 6 and 7" below).
 
 ## What changed
 
@@ -47,6 +48,31 @@ This note is public with the page: it names no local path and no balance.
 5. **The page run locally against the live testnet contract**, read only: Testnet 1 shows CLOSING with the countdown
    to its freeze and the link to the casino site, at 390 and 1440 px. The browser had no wallet, and its only requests
    were `contracts.json` and one `vm/query` of `status` at the testnet node.
+
+## Items 6 and 7 (the second push)
+
+6. **The page checks the published list against the chain**, from the seal on (the 24-hour check included): each read
+   of a contract's sealed list is followed by a fetch of the entry's `finalBalances` (not from the browser's cache),
+   hashed as the contract does and compared with `sealedHash` (`checkPublishedList` in `core.js`). The sealed list
+   panel says "Checking the published list against the chain…", "Verified against the chain:" with the hash, "Not
+   checked yet:" with why and Check again (missing, not fetched, not read; without a URL, no Check again), or "The
+   published list does not match the chain" with the reason. Another hash, no JSON, or no list of final balances is a
+   mismatch; a missing list blocks nothing. On a mismatch the contract's card keeps the balance and the seal and shows
+   "This page does not offer the withdrawal" with the reason instead of the Withdraw button; every claim button is
+   disabled, a failed or cancelled claim gets no Try again, and its row under another contract reads "List does not
+   match" without a button. A claim already sent is still followed.
+7. **A wallet that never answers.** From the press on Withdraw to the wallet's signature it has 90 seconds (`runClaim`,
+   the wait set in `page.js`); a broadcast after a timely signature is never cut off. Without a signature by then the
+   card says "Klever Wallet did not answer", nothing was sent, and Try again starts a new request. A late answer of the
+   first request is taken only while the page still holds that claim, which it marks on its way in the same turn
+   (`lateClaim`), and is dropped once Try again replaced it: a claim is never sent twice.
+
+Tests: 237 in all, 19 new (`tests/list-check.test.js` 10, `tests/no-answer.test.js` 9), red before the change, the
+one that pins a timely signature not being cut off under a mutation; 29 mutations of the guarded lines, all caught.
+Every changed line and branch of `core.js` covered. Run in a browser with the node and the wallet faked: verified,
+mismatch (no button, the warning, also at 390 px), not checked yet (404) with Check again, the row "List does not
+match"; the wallet silent until 91 s and then "did not answer", a late approval sent once, and Try again followed by
+the first approval coming in after all: one broadcast.
 
 ## The pre-push review
 
@@ -92,16 +118,19 @@ says "Nothing to claim"), at 1440 and 390 px, with no sideways scroll.
 ## Screenshots
 
 Handed to the owner with the report, not in this repository: `closing-1440.png` and `closing-390.png` (the live
-testnet contract, read only); `built-done-first-1440.png`, `built-done-both-1440.png` and `built-done-both-390.png`
-(faked answers); `plate-done-two-contracts-1440.png` and `-390.png` (the plate).
+testnet contract, read only) and `live-closing-1440.png` (the published page after the first push);
+`built-done-first-1440.png`, `built-done-both-1440.png` and `built-done-both-390.png` (faked answers);
+`plate-done-two-contracts-1440.png` and `-390.png` (the plate). For items 6 and 7: `built-list-verified-1440.png`,
+`built-list-mismatch-1440.png`, `built-list-mismatch-390.png`, `built-list-unchecked-1440.png`,
+`built-list-mismatch-row-1440.png` and `built-noanswer-1440.png` (faked answers), and the plates
+`plate-items-6-7-1440.png` and `-390.png`.
 
 ## Open
 
-- After the push: check the live page, read only: the new commit served, Testnet 1 CLOSING with its freeze date, and
-  the Klever-only connect live ("not supported" in the served `core.js`).
+- After the first push the live page was checked, read only: GitHub Pages served the pushed files byte for byte,
+  Testnet 1 showed CLOSING with its freeze date, and "not supported" stood in the served `core.js`.
 - The play site's runbook writes the list with a one-line `node -e` (`docs/launch-runbook-mainnet.md:215`);
   it gives the same list without the checks. That repository was read only in this round.
-- Items 6 and 7, in the second push.
 - Two points from the review that change the design, so the owner's call, plates first: the wallet cards take their
   words from the window's width (the play site's rule), also when the page knows which wallet answered; and a contract
   in its 24-hour check that holds a balance gets a Withdraw button in the rows of the other contracts, which leads to
