@@ -66,7 +66,8 @@ balance (`finalOf`) in every contract that has a sealed list (in its 24-hour che
 - After a claim, the done card shows the same block, so each contract says its own. It says "Nothing more is held for
   this address" only when every other contract has a sealed list that was read and holds nothing for the address (or
   the page's claim there went through). A contract without a sealed list yet (open, closing, frozen, also paused), or
-  one still being read or not readable, may still hold something, and then the sentence is left out. Nowhere is there a
+  one still being read or not readable, may still hold something, and then the sentence is left out. It is never said
+  after a claim through a link to a contract outside `contracts.json`, as the page then looks in that contract alone. Nowhere is there a
   Withdraw button without an amount, or with an amount of zero.
 - Under each contract's name, in the selector and in those rows, a line says when it closes or closed, from the
   contract's own freeze time on chain (`freezeAt` of `status`, in UTC): "closes 4 Mar 2027" while it is closing,
@@ -97,8 +98,10 @@ The rule and the words are the casino site's, from its connect plates of canvas 
 
 The page listens for the EIP-6963 announcements from load, and asks every wallet to announce itself (`eip6963:requestProvider`)
 when it checks. It checks when it loads, when the player presses Connect or Withdraw, and when he presses "check again" or
-"Done, try again". `connectWallet` checks again before it touches the wallet, so the claim path is covered whatever the page
-did before.
+"Done, try again". What another wallet put on the page stays there until the page is loaded again, so "Done, try again"
+with that wallet still there loads the page again. `connectWallet` checks again before it touches the wallet, and the claim
+asks only the object it checked (a wallet that takes its place while the page connects is refused), so the claim path is
+covered whatever the page did before.
 
 **This is not a security measure.** A page cannot prove which software made these objects: any extension can set the same
 fields and announce the same name, and any browser can send any user agent. The rule keeps the page from talking to wallets
@@ -361,7 +364,8 @@ and `panelModel` makes it the link "Download final-balances.json" of the sealed 
 
 `check` only reads: the contract's `status`, `pendingHash` or `sealedHash` at the node of `contracts.json`, and the
 list. Exit 0: it matches. Exit 1: it does not, or the file is not a list of final balances. Exit 2: it could not
-compare (the list or the node could not be read, the pending hash is not finished, or the contract has not frozen).
+compare (`contracts.json`, the list or the node could not be read, the pending hash is not finished, or the contract has
+not frozen).
 
 ## Hosting
 

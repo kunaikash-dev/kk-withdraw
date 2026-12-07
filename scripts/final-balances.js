@@ -11,7 +11,8 @@
  *   node scripts/final-balances.js check <contract address> [--file <list on disk>]
  *     Hashes the published list (fetched from the entry's finalBalances, or the file given) as the contract does, and
  *     compares it with the hash on chain: sealedHash from the seal on, pendingHash before it. Read only.
- *     Exit 0: it matches. Exit 1: it does not, or the list is not a list of final balances. Exit 2: not compared.
+ *     Exit 0: it matches. Exit 1: it does not, or the list is not a list of final balances. Exit 2: not compared
+ *     (contracts.json, the list or the node could not be read, or there is no list on chain yet).
  *
  * No dependency. Every host comes from contracts.json; the URL from the command line.
  */

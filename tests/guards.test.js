@@ -153,7 +153,13 @@ test("page.js hands the view model whether the window is a phone, and draws agai
 test("every id page.js binds a click to is on the page exactly once, the not-supported card's button included", () => {
   const ids = [...page().matchAll(/\bon\("([a-z-]+)"/g)].map((match) => match[1]);
   assert.ok(ids.includes("check-unsupported"), "page.js binds the button of the not-supported card to a new look");
-  assert.match(page(), /on\("check-unsupported", checkAgain\);/);
+  // Found by the pre-push review of 7 Dec 2026: what another wallet put on the page stays there until the page is loaded
+  // again, so "Done, try again" with that wallet still there loads the page again instead of looking at the same object.
+  assert.match(page(), /on\("check-unsupported", tryAgainUnsupported\);/);
+  assert.match(
+    page(),
+    /function tryAgainUnsupported\(\) \{\n {4}if \(!claimOnItsWay\(\) && seeWallet\(\)\.unsupported\) \{\n {6}window\.location\.reload\(\);\n {6}return;\n {4}\}\n {4}checkAgain\(\);\n {2}\}/
+  );
   const markup = fs.readFileSync(path.join(f.ROOT, "index.html"), "utf8");
   for (const id of ids) assert.equal((markup.match(new RegExp('id="' + id + '"', "g")) || []).length, 1, id + " is on the page once");
 });

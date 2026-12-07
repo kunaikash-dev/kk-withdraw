@@ -349,6 +349,17 @@
     render();
   }
 
+  // "Done, try again" on the not-supported card. What another wallet put on the page stays there until the page is loaded
+  // again, so while that wallet is still there the page loads itself again rather than look at the same object; never
+  // while a claim is on its way.
+  function tryAgainUnsupported() {
+    if (!claimOnItsWay() && seeWallet().unsupported) {
+      window.location.reload();
+      return;
+    }
+    checkAgain();
+  }
+
   // ---- the claim ----
 
   function claimOnItsWay() {
@@ -514,7 +525,7 @@
   on("connect-main", connect);
   on("reconnect", connect);
   on("check-wallet", checkAgain);
-  on("check-unsupported", checkAgain);
+  on("check-unsupported", tryAgainUnsupported);
   on("claim", claim);
   on("retry-claim", claim);
   on("reread", readAll);
