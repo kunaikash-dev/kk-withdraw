@@ -1,6 +1,6 @@
 "use strict";
 // The page's markup and styles against the design plate WithdrawDesktop v273: the words of its cards,
-// the block of the other closed contracts, the selector of closed contracts, and the rules they need.
+// the block of the other contracts, the selector of contracts, and the rules they need.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -46,11 +46,12 @@ test("#none: the plate's title and words, for every closed contract", () => {
   assert.ok(!none.includes("freezeText"));
 });
 
-test("#balance names its contract and holds the block of the other closed contracts, with the plate's row", () => {
+test("#balance names its contract and holds the block of the other contracts, with the plate's row", () => {
   const balance = card("balance");
   assert.ok(balance.includes('<span class="wd-cap" style="color: #5fd39c;">Your final balance · <span data-text="cName"></span></span>'));
   assert.ok(balance.includes('<div data-show="showOthers" hidden style="display: flex; flex-direction: column; gap: 8px; padding-top: 14px; border-top: 1px solid #2c3a7c;">'));
-  assert.ok(balance.includes('<span class="wd-cap">In the other closed contracts</span>'));
+  // The heading reads right with an open or closing contract in the list too (owner, 7 Dec 2026): not "closed".
+  assert.ok(balance.includes('<span class="wd-cap">In the other contracts</span>'));
   const row = /<template id="other-row">([\s\S]*?)<\/template>/.exec(html());
   assert.ok(row && balance.includes(row[0]), "the row template sits in the block");
   assert.ok(row[1].startsWith('<div class="wd-oc"><span style="display: flex; flex-direction: column; gap: 2px; min-width: 0;"><span data-o="name" style="font-size: 14px; font-weight: 700; color: #fff;"></span><span data-o="sub" style="font-size: 12.5px; color: #8b97c9;"></span></span>'));
@@ -58,14 +59,14 @@ test("#balance names its contract and holds the block of the other closed contra
   assert.ok(row[1].includes('<span data-o="text" style="flex: none; font-size: 13px; color: #8b97c9;"></span>'));
 });
 
-test("the right column starts with the selector of closed contracts, and the contract panel names the selected one", () => {
+test("the right column starts with the selector of contracts, and the contract panel names the selected one", () => {
   const page = html();
   const right = page.slice(page.indexOf("<!-- RIGHT"));
   const selector = right.indexOf('<div class="wd-p" data-show="showTabs" hidden>');
   const panel = right.indexOf('<span class="wd-cap">The contract · <span data-text="pName"></span></span>');
   assert.ok(selector > 0 && panel > selector, "the selector comes first, then the contract panel");
-  assert.ok(right.includes('<span class="wd-cap">Closed contracts</span>'));
-  assert.ok(right.includes('<div role="tablist" aria-label="Closed contracts" id="tabs" style="display: flex; flex-direction: column; gap: 6px;"></div>'));
+  assert.ok(right.includes('<span class="wd-cap">Contracts</span>'));
+  assert.ok(right.includes('<div role="tablist" aria-label="Contracts" id="tabs" style="display: flex; flex-direction: column; gap: 6px;"></div>'));
   assert.ok(right.includes('<template id="tab-row"><button type="button" role="tab" class="wd-tab" aria-selected="false"><span data-t="name" style="font-weight: 700;"></span><span data-t="sub" style="font-size: 12.5px; opacity: .8;"></span></button></template>'));
 });
 

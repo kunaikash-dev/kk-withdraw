@@ -78,7 +78,7 @@
     return model.contracts[index] || null;
   }
 
-  // A list (the other closed contracts, the selector) is built from its template, and built again only
+  // A list (the other contracts, the selector) is built from its template, and built again only
   // when what it shows changed.
   function drawList(boxId, templateId, rows, fill) {
     var box = document.getElementById(boxId);
@@ -101,7 +101,7 @@
     sub.hidden = !text;
   }
 
-  // A row of the other closed contracts: a Withdraw button that selects the contract, or a line.
+  // A row of the other contracts: a Withdraw button that selects the contract, or a line.
   function fillOther(item, row) {
     item.querySelector('[data-o="name"]').textContent = row.name;
     fillSub(item, '[data-o="sub"]', row.sub);
@@ -148,6 +148,7 @@
     });
     each("[data-claim]", function (el) { el.disabled = !!vm.claimDisabled; });
     drawList("others", "other-row", vm.others || [], fillOther);
+    drawList("others-done", "other-row", vm.others || [], fillOther);
     drawList("tabs", "tab-row", (vm.tabs || []).map(function (tab) { return { index: tab.index, name: tab.name, sub: tab.sub }; }), fillTab);
     each("#tabs [data-index]", function (el) {
       el.setAttribute("aria-selected", Number(el.getAttribute("data-index")) === vm.selected ? "true" : "false");

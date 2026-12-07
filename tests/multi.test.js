@@ -75,8 +75,6 @@ test("the config lists every closed contract in its file order, each with its na
     ["Testnet 2", "2031-03"],
     ["Testnet 3", "2031-08"],
   ]);
-  assert.equal(core.closedText("2030-11"), "closed Nov 2030");
-  assert.equal(core.closedText("2031-08"), "closed Aug 2031");
 });
 
 test("the row of a contract with a balance whose precision is still being read says Reading, never Nothing to claim", () => {
@@ -86,7 +84,7 @@ test("the row of a contract with a balance whose precision is still being read s
   assert.deepEqual({ can: row.can, label: row.label }, { can: false, label: "Reading" });
 });
 
-test("a contract without a name, with a name another contract has, or without a close month is refused", () => {
+test("a contract without a name, with a name another contract has, or with a close month that is not YYYY-MM is refused", () => {
   for (const name of [undefined, "", "   ", 7, "a".repeat(41), "Testnet\n1"]) {
     const raw = threeRaw();
     raw.contracts[SECOND].name = name;
@@ -95,7 +93,7 @@ test("a contract without a name, with a name another contract has, or without a 
   let raw = threeRaw();
   raw.contracts[THIRD].name = "Testnet 1";
   refused(raw, /name Testnet 1 is used twice/);
-  for (const closed of [undefined, null, "2031-3", "2031-13", "2031-00", "Mar 2031", "2031-03-01"]) {
+  for (const closed of ["2031-3", "2031-13", "2031-00", "Mar 2031", "2031-03-01"]) {
     raw = threeRaw();
     raw.contracts[SECOND].closed = closed;
     refused(raw, /closed/);
@@ -201,8 +199,8 @@ test("#balance shows the selected contract, and under it the other closed contra
   assert.equal(vm.claimLabel, "Withdraw 120.000000 TKUNAI");
   assert.equal(vm.showOthers, true);
   assert.deepEqual(vm.others, [
-    { index: 1, name: "Testnet 2", sub: "closed Mar 2031", can: true, label: "Withdraw 35.500000 TKUNAI" },
-    { index: 2, name: "Testnet 3", sub: "closed Aug 2031", can: false, label: "Nothing to claim" },
+    { index: 1, name: "Testnet 2", sub: "closed Nov 2030", can: true, label: "Withdraw 35.500000 TKUNAI" },
+    { index: 2, name: "Testnet 3", sub: "closed Nov 2030", can: false, label: "Nothing to claim" },
   ]);
 });
 
@@ -230,8 +228,8 @@ test("the selector lists every closed contract and selects what the two panels d
   assert.equal(vm.showTabs, true);
   assert.deepEqual(vm.tabs, [
     { index: 0, name: "Testnet 1", sub: "closed Nov 2030", on: true },
-    { index: 1, name: "Testnet 2", sub: "closed Mar 2031", on: false },
-    { index: 2, name: "Testnet 3", sub: "closed Aug 2031", on: false },
+    { index: 1, name: "Testnet 2", sub: "closed Nov 2030", on: false },
+    { index: 2, name: "Testnet 3", sub: "closed Nov 2030", on: false },
   ]);
   assert.equal(vm.pName, "Testnet 1");
   // The third holds nothing for this address: the panels describe it, the card stays on a balance.

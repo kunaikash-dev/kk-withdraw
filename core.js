@@ -256,12 +256,14 @@
       if (!entry || typeof entry !== "object") throw configError(where + " is not an object");
       if (!isAddress(key) || key !== key.toLowerCase()) throw configError(where + ": the key is not a Klever address");
       if (entry.contract !== key) throw configError(where + ": contract is not the same address as its key");
-      // The name and the month it closed are shown in the list of closed contracts.
+      // The name is shown in the list of contracts. The month it closed is optional, for whoever reads the file: the page
+      // writes when a contract closes or closed from its freeze time on chain (closeText), never from here.
       var name = typeof entry.name === "string" ? entry.name.trim() : "";
       if (!name || name.length > 40 || /[\u0000-\u001f\u007f]/.test(name)) throw configError(where + ": name is not 1 to 40 characters of text");
       if (Object.prototype.hasOwnProperty.call(names, name)) throw configError(where + ": name " + name + " is used twice");
       names[name] = true;
-      if (typeof entry.closed !== "string" || !/^\d{4}-(0[1-9]|1[0-2])$/.test(entry.closed)) {
+      var closed = entry.closed === undefined ? null : entry.closed;
+      if (closed !== null && (typeof closed !== "string" || !/^\d{4}-(0[1-9]|1[0-2])$/.test(closed))) {
         throw configError(where + ": closed is not a year and a month (YYYY-MM)");
       }
       if (typeof entry.network !== "string" || !networks[entry.network]) throw configError(where + ": network " + String(entry.network) + " is not in networks");
@@ -283,7 +285,7 @@
       }
       contracts[key] = {
         name: name,
-        closed: entry.closed,
+        closed: closed,
         network: entry.network,
         contract: key,
         token: { id: token.id, label: token.label },
@@ -845,10 +847,15 @@
     return String(address).replace(/(.{4})(?=.)/g, "$1 ");
   }
 
-  // The month a contract closed, from the config's YYYY-MM, as the list of closed contracts writes it.
-  function closedText(closed) {
-    var match = typeof closed === "string" ? /^(\d{4})-(\d{2})$/.exec(closed) : null;
-    return match ? "closed " + MONTHS[Number(match[2]) - 1] + " " + match[1] : "";
+  // The line under a contract's name in the selector and in the rows of the other contracts: when it closes or closed,
+  // from the contract's own freeze time on chain (status freezeAt, which stays set from the close on), in UTC. Open, or
+  // a status not read or not readable: no line. contracts.json's "closed" is never shown, so where it differs the chain wins.
+  function closeText(status) {
+    var phase = phaseOf(status);
+    if (phase === "open" || phase === "unknown" || !(status.freezeAt > 0n)) return "";
+    var at = new Date(Number(status.freezeAt) * 1000);
+    var month = MONTHS[at.getUTCMonth()] + " " + at.getUTCFullYear();
+    return phase === "closing" ? "closes " + at.getUTCDate() + " " + month : "closed " + month;
   }
 
   // ---- the words of the wallet cards ----
@@ -1024,7 +1031,7 @@
     return { nyHasClock: false, nyHasSite: false, siteHref: null };
   }
 
-  // The contract's state as the panel and the list of closed contracts write it, with a pause before the close.
+  // The contract's state as the panel and the list of contracts write it, with a pause before the close.
   function stateTextOf(contract) {
     var phase = phaseOf(contract.status);
     var paused = !!contract.status && contract.status.paused === true;
@@ -1037,9 +1044,24 @@
     return !!final && !final.error && final.known === true && final.claimed !== true && typeof final.amount === "bigint" && final.amount > 0n;
   }
 
+  // The page's own claim in the contract went through. Its balance then counts as nothing, also while the balance read
+  // before the claim has not been read again.
+  function paidOut(contract) {
+    return !!contract.claim && contract.claim.phase === "done";
+  }
+
   // A balance to claim now: the contract is sealed and the address holds a balance there that was not claimed.
   function claimable(contract) {
     return phaseOf(contract.status) === "sealed" && holds(contract.final);
+  }
+
+  // The contract holds nothing more for the address, as far as the page can tell: its sealed list was read and holds
+  // nothing for it, or the page's claim there went through. A contract without a sealed list yet (open, closing, frozen),
+  // or not read or not readable, may still hold something.
+  function settledEmpty(contract) {
+    if (paidOut(contract)) return true;
+    var phase = phaseOf(contract.status);
+    return (phase === "veto" || phase === "sealed") && !!contract.final && !contract.final.error && !holds(contract.final);
   }
 
   function firstIndex(list, test) {
@@ -1085,14 +1107,16 @@
     return index >= 0 ? index : selected;
   }
 
-  // A row of "In the other closed contracts": a Withdraw button with the amount where the address holds a
+  // A row of "In the other contracts": a Withdraw button with the amount where the address holds a
   // balance (it selects that contract); otherwise a line: nothing to claim, the state of a contract without a
   // sealed list yet, or that it is still being read or could not be read.
   function otherRow(contract, index) {
     var entry = contract.entry;
-    var row = { index: index, name: entry.name, sub: closedText(entry.closed), can: false, label: "" };
+    var row = { index: index, name: entry.name, sub: closeText(contract.status), can: false, label: "" };
     var phase = phaseOf(contract.status);
-    if (holds(contract.final) && entry.precision !== null) {
+    if (paidOut(contract)) {
+      row.label = "Nothing to claim";
+    } else if (holds(contract.final) && entry.precision !== null) {
       row.can = true;
       row.label = "Withdraw " + formatUnits(contract.final.amount, entry.precision) + " " + entry.token.label;
     } else if (holds(contract.final)) {
@@ -1279,10 +1303,14 @@
     if (several) vm.badCap += " · " + vm.cName;
     vm.showTabs = several;
     vm.tabs = several ? list.map(function (contract, i) {
-      return { index: i, name: contract.entry.name, sub: closedText(contract.entry.closed), on: i === selected };
+      return { index: i, name: contract.entry.name, sub: closeText(contract.status), on: i === selected };
     }) : [];
     vm.others = several ? list.map(otherRow).filter(function (row) { return row.index !== index; }) : [];
-    vm.showOthers = vm.card === "balance" && vm.others.length > 0;
+    // The block of the other contracts stands on #balance and, after a claim, on #done: each says what it holds.
+    vm.showOthers = (vm.card === "balance" || vm.card === "done") && vm.others.length > 0;
+    // "Nothing more is held for this address" only when every contract is known to hold nothing more (the card's own claim
+    // went through, so it counts as one).
+    vm.nothingMore = vm.card === "done" && list.every(settledEmpty);
     vm.announce = announceOf(vm);
     return vm;
   }
@@ -1344,7 +1372,7 @@
     shortPlayer: shortPlayer,
     shortContract: shortContract,
     shortHash: shortHash,
-    closedText: closedText,
+    closeText: closeText,
     phaseOf: phaseOf,
     chooseState: chooseState,
     holds: holds,

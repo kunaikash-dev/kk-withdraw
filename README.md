@@ -35,7 +35,8 @@ the casino site; once they are sealed, it connects the wallet and offers the cla
 
 After the button: approve it in the wallet, wait for the network, done (with the transaction when the page has its
 hash, and the time the network confirmed it; when the contract's own record is what showed it, the time the page saw
-that). Cancelled in the wallet,
+that). The done card says "Nothing more is held for this address" only when the page knows it: see "Every contract"
+below. Cancelled in the wallet,
 or refused by the network: the button comes back ("Try again"), the balance is untouched, and the line under the card
 says why (for example that the wallet holds too little for the fee). Sent but not confirmed within two minutes, or sent
 by a wallet that gave no transaction hash back: the page says so, links the transaction on KleverScan when it has its
@@ -47,23 +48,32 @@ supported" and what to do (see "Which wallets work").
 All dates are in UTC. All amounts are written in full, at the token's precision. A screen reader hears one sentence
 when the card changes; the countdown is not read out.
 
-### Every closed contract
+### Every contract
 
-The page reads the `status` of every contract in `contracts.json`. After connecting, it reads the address's final
+The page reads the `status` of every contract in `contracts.json`: closed ones, and one that is open or closing. After connecting, it reads the address's final
 balance (`finalOf`) in every contract that has a sealed list (in its 24-hour check, or sealed).
 
 - The big card shows the selected contract, named in its caption ("Your final balance · Testnet 1"). After
   connecting, the selected contract is the first one, in the order of `contracts.json`, with a balance to claim; a
   contract chosen by the link stays selected when it has one. With no balance to claim anywhere, a balance still in
   its 24-hour check is selected, and that contract's state is shown.
-- Under the Withdraw button, "In the other closed contracts" lists every other contract: a Withdraw button with the
-  amount where the address holds a balance (it selects that contract), "Nothing to claim" where it holds none, the
-  contract's state (Open, Closing or Frozen; Paused or Closing, paused during a pause) where there is no sealed list
-  yet, "Reading" while its status or the balance is still being read, and "Not readable" when either could not be
-  read.
+- Under the Withdraw button, "In the other contracts" lists every other contract: a Withdraw button with the
+  amount where the address holds a balance (it selects that contract), "Nothing to claim" where it holds none or the
+  page's claim there went through, the contract's state (Open, Closing or Frozen; Paused or Closing, paused during a
+  pause) where there is no sealed list yet, "Reading" while its status or the balance is still being read, and "Not
+  readable" when either could not be read.
+- After a claim, the done card shows the same block, so each contract says its own. It says "Nothing more is held for
+  this address" only when every other contract has a sealed list that was read and holds nothing for the address (or
+  the page's claim there went through). A contract without a sealed list yet (open, closing, frozen, also paused), or
+  one still being read or not readable, may still hold something, and then the sentence is left out. Nowhere is there a
+  Withdraw button without an amount, or with an amount of zero.
+- Under each contract's name, in the selector and in those rows, a line says when it closes or closed, from the
+  contract's own freeze time on chain (`freezeAt` of `status`, in UTC): "closes 4 Mar 2027" while it is closing,
+  "closed Mar 2027" once it is frozen, in its 24-hour check or sealed, paused or not. While it is open, or its status is
+  not read yet or not readable, there is no line. `closed` in `contracts.json` is never shown.
 - "Nothing to claim" is shown only when no contract holds a balance for the address, and only once every contract
   was read.
-- In the right column, "Closed contracts" selects the contract the two panels below describe: its state, address,
+- In the right column, "Contracts" selects the contract the two panels below describe: its state, address,
   token, network and sealed list. The big card follows the selection, with one exception: while another contract holds
   a balance, a sealed contract that holds nothing for the address changes only the panels, and the card stays on the
   balance. A contract that is not sealed yet shows its closing, frozen or 24-hour state when selected.
@@ -115,7 +125,7 @@ an object then fails with its own message.
   "contracts": {
     "<contract address>": {
       "name": "Testnet 1",
-      "closed": "2026-11",
+      "closed": "2026-12",
       "network": "testnet",
       "contract": "<contract address>",
       "token": { "id": "TKUNAI-125X", "label": "TKUNAI" },
@@ -130,10 +140,13 @@ an object then fails with its own message.
 ```
 
 - `networks` holds the public node, API and explorer of each network. Only `testnet` and `mainnet` exist.
-- `contracts` lists every closed contract, in the order the page shows them and looks for a balance in.
+- `contracts` lists every contract, closed or still to close, in the order the page shows them and looks for a
+  balance in.
 - An entry is keyed by its contract address, in lowercase, and `contract` repeats it.
-- `name` is the contract's name on the page, 1 to 40 characters, different for every entry. `closed` is the year and
-  month it closed, `YYYY-MM`; the page writes it as "closed Nov 2026".
+- `name` is the contract's name on the page, 1 to 40 characters, different for every entry.
+- `closed` is optional: the year and month it closed, `YYYY-MM`, for whoever reads the file, or `null` (or left out)
+  for a contract that has not closed yet. The page does not show it: it writes "closes 4 Mar 2027" or "closed Mar
+  2027" from the contract's freeze time on chain, so where the two differ the chain wins.
 - `token.id` is the play token's id, `token.label` the name shown next to amounts, `precision` its decimals.
 - `node` and `api` must be the node and the API of the entry's network.
 - `site` is the casino site. The page links to its withdraw screen (`<site>/withdraw`) while the contract is not sealed.
@@ -146,20 +159,22 @@ an object then fails with its own message.
 - `default` names the entry selected before a wallet is connected, when the link names no contract. While a contract
   is closing, make it the default, so a visitor sees its closing state and the link to the casino site first.
 
-The page checks the file before it does anything else: a Klever address with a valid checksum, a name, a close month,
-a token id, a whole precision from 0 to 18, and https URLs only (no user, query or fragment). A bad entry stops the page
+The page checks the file before it does anything else: a Klever address with a valid checksum, a name, a close month
+in `YYYY-MM` when there is one, a token id, a whole precision from 0 to 18, and https URLs only (no user, query or fragment). A bad entry stops the page
 with the reason on screen.
 
-### Adding a closed contract
+### Adding a contract
 
-Only a contract with `claimFinal` belongs in the list (protocol 6 and later). Add one entry inside `contracts`, after
-the last one (with a comma between the two), replace both `<new contract address>` with the deployed address in
-lowercase, and set its name and the month it closed:
+Only a contract with `claimFinal` belongs in the list (protocol 6 and later). It may be added as soon as it is launched:
+while it is open the page sends a visitor to the casino site, and it follows the contract through its close by itself.
+Add one entry inside `contracts`, after the last one (with a comma between the two), replace both `<new contract
+address>` with the deployed address in lowercase, and set its name. `closed` stays `null` until it closes; setting the
+month then is optional, as the page reads it from the chain:
 
 ```json
     "<new contract address>": {
       "name": "Testnet 2",
-      "closed": "2027-03",
+      "closed": null,
       "network": "testnet",
       "contract": "<new contract address>",
       "token": { "id": "TKUNAI-125X", "label": "TKUNAI" },
@@ -295,8 +310,11 @@ marks, the Klever Wallet app's browser, and every other wallet that answers as K
 written on it, a missing wallet, an ordinary phone browser with a `kleverWeb`), the connect, no-wallet and not-supported
 cards with their words on a phone and on a desktop, requests that give up (a stalled answer included) or meet a 429,
 a paused contract, the frame check, the reads of the
-views, the state the page shows for every case, every closed contract (the reads in each, the selection, the other-contracts block, the selector, and
-"Nothing to claim" only with no balance anywhere), the amounts and the dates, the markup against the design plate
+views, the state the page shows for every case, every contract (the reads in each, the selection, the other-contracts block, the selector, and
+"Nothing to claim" only with no balance anywhere), the line under each contract's name per phase from its freeze time
+on chain (`tests/close-month.test.js`), the done screen with two contracts (both empty, one or both with a balance, one
+paused: `tests/done.test.js`), the button back after a refusal and never while a claim may be on its way
+(`tests/retry.test.js`), the amounts and the dates, the markup against the design plate
 (and the rules below its 390 px phone and just past the switch to two columns),
 and the files themselves (nothing loaded from another host, no inline script or event handler, every loaded file
 present, a licence beside every font).
