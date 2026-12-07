@@ -181,9 +181,20 @@ test("the markup: the four lines of the sealed list panel, and the balance card'
 test("page.js checks the list after it reads the sealed list, keeps no verdict of an older seal, and claims nothing on a mismatch", () => {
   const text = page();
   assert.match(text, /contract\.sealed = \{ error: messageOf\(error\) \};\n {4}\}\n {4}await checkList\(contract\);/, "ensureSealed checks after each read of the sealed list");
-  assert.match(text, /async function checkList\(contract\) \{\n {4}if \(!contract\.sealed \|\| contract\.sealed\.error\) \{\n {6}contract\.listCheck = null;\n {6}return;\n {4}\}\n {4}var hash = contract\.sealed\.hash;\n {4}contract\.listCheck = \{ state: "checking" \};\n {4}render\(\);\n {4}var result = await K\.checkPublishedList\(fetchFn, contract\.entry, hash\);\n {4}if \(contract\.sealed && contract\.sealed\.hash === hash\) contract\.listCheck = result;\n {2}\}/);
+  assert.match(text, /async function checkList\(contract\) \{\n {4}if \(!contract\.sealed \|\| contract\.sealed\.error\) \{\n {6}contract\.listCheck = null;\n {6}return;\n {4}\}\n {4}var hash = contract\.sealed\.hash;\n {4}var checking = \{ state: "checking" \};\n {4}contract\.listCheck = checking;\n {4}render\(\);\n {4}var result = await K\.checkPublishedList\(fetchFn, contract\.entry, hash\);\n {4}if \(contract\.sealed && contract\.sealed\.hash === hash\) contract\.listCheck = result;\n {4}else if \(contract\.listCheck === checking\) contract\.listCheck = null;\n {2}\}/);
   assert.match(text, /if \(next\.stale\) \{\n {6}contract\.sealed = null;\n {6}contract\.final = null;\n {6}contract\.listCheck = null;\n {4}\}/, "a changed seal drops the verdict on the old one");
   assert.match(text, /if \(K\.listMismatch\(contract\)\) \{\n {6}render\(\);\n {6}return;\n {4}\}/, "claim() refuses a contract whose list does not match");
   assert.match(text, /on\("recheck-list", function \(\) \{ return checkList\(contractAt\(model\.selected\)\)\.then\(render\); \}\);/);
   assert.equal((html().match(/id="recheck-list"/g) || []).length, 1);
+});
+
+// Found by the pre-push review of the second push (7 Dec 2026): the check followed the selected contract, the claim the
+// card. With three contracts the card could show one whose list was never checked, next to another's verdict.
+test("page.js checks the list of the contract the card shows as well, and a check overtaken by a new read leaves no Checking behind", () => {
+  const text = page();
+  assert.match(text, /function checkShown\(\) \{\n {4}var shown = vm \? contractAt\(vm\.cardIndex\) : null;\n {4}if \(shown && shown !== contractAt\(model\.selected\)\) return ensureSealed\(shown\)\.then\(render\);\n {4}return Promise\.resolve\(\);\n {2}\}/);
+  assert.match(text, /render\(\);\n {4}ensureSealed\(contract\)\.then\(render\)\.then\(checkShown\);\n {2}\}/, "select()");
+  assert.match(text, /await ensureSealed\(contractAt\(model\.selected\)\);\n {4}render\(\);\n {4}await checkShown\(\);\n {2}\}\n\n {2}function readAll\(\)/, "readAllNow()");
+  assert.match(text, /await ensureSealed\(contractAt\(model\.selected\)\);\n {4}render\(\);\n {4}await checkShown\(\);\n {2}\}\n\n {2}async function connect\(\)/, "adopt()");
+  assert.match(text, /var checking = \{ state: "checking" \};\n {4}contract\.listCheck = checking;\n {4}render\(\);\n {4}var result = await K\.checkPublishedList\(fetchFn, contract\.entry, hash\);\n {4}if \(contract\.sealed && contract\.sealed\.hash === hash\) contract\.listCheck = result;\n {4}else if \(contract\.listCheck === checking\) contract\.listCheck = null;/);
 });

@@ -208,10 +208,20 @@
       return;
     }
     var hash = contract.sealed.hash;
-    contract.listCheck = { state: "checking" };
+    var checking = { state: "checking" };
+    contract.listCheck = checking;
     render();
     var result = await K.checkPublishedList(fetchFn, contract.entry, hash);
     if (contract.sealed && contract.sealed.hash === hash) contract.listCheck = result;
+    else if (contract.listCheck === checking) contract.listCheck = null;
+  }
+
+  // The claim button follows the card, the panels the selection (core.js cardIndex): when the card shows another contract
+  // than the selected one, that contract's sealed list is read and its published list checked as well.
+  function checkShown() {
+    var shown = vm ? contractAt(vm.cardIndex) : null;
+    if (shown && shown !== contractAt(model.selected)) return ensureSealed(shown).then(render);
+    return Promise.resolve();
   }
 
   // After the balances are read: the first contract with a balance to claim, unless the selected one has one.
@@ -237,6 +247,7 @@
     render();
     await ensureSealed(contractAt(model.selected));
     render();
+    await checkShown();
   }
 
   function readAll() {
@@ -276,7 +287,7 @@
       model.copied = { contract: false, hash: false };
     }
     render();
-    ensureSealed(contract).then(render);
+    ensureSealed(contract).then(render).then(checkShown);
   }
 
   // ---- the wallet ----
@@ -339,6 +350,7 @@
     render();
     await ensureSealed(contractAt(model.selected));
     render();
+    await checkShown();
   }
 
   async function connect() {
