@@ -533,6 +533,12 @@
   // Sets the extension's provider to the entry's node and API, initialises it, and returns its address. A wallet the page does not support
   // (walletKind) is refused first, with an error that says so (unsupported is true on it) and is asked nothing, not even to take the provider.
   async function connectWallet(host, entry) {
+    return (await connectSurface(host, entry)).address;
+  }
+
+  // connectWallet's work, returning the wallet object it checked with the address: a claim asks that very object and no
+  // other. A kleverWeb that replaced it while the page connected was never checked, and is refused as not supported.
+  async function connectSurface(host, entry) {
     var surface = host && host.kleverWeb;
     if (!surface) throw new Error(NO_WALLET);
     var identity = walletKind(host);
@@ -548,7 +554,12 @@
     if (typeof surface.getWalletAddress !== "function") throw new Error("This extension has no getWalletAddress.");
     var address = await surface.getWalletAddress();
     decodeAddress(address);
-    return address;
+    if (host.kleverWeb !== surface) {
+      var swapped = new Error(UNSUPPORTED + ": the wallet changed while the page connected.");
+      swapped.unsupported = true;
+      throw swapped;
+    }
+    return { address: address, surface: surface };
   }
 
   // One claim, from the check of the address to the broadcast. The phase it returns:
@@ -557,15 +568,16 @@
   // page supports, and nothing was asked of it).
   async function runClaim(o) {
     if (o.foreign && !o.confirmed) return { phase: "refused", reason: FOREIGN };
-    var current;
+    var connected;
     try {
-      current = await connectWallet(o.host, o.entry);
+      connected = await connectSurface(o.host, o.entry);
     } catch (error) {
       if (error && error.unsupported) return { phase: "unsupported", reason: messageOf(error) };
       return { phase: "failed", reason: messageOf(error) };
     }
-    if (current !== o.address) return { phase: "moved", address: current, reason: MOVED };
-    var surface = o.host.kleverWeb;
+    if (connected.address !== o.address) return { phase: "moved", address: connected.address, reason: MOVED };
+    // The object that was checked, never window.kleverWeb read again: another wallet may have taken its place since.
+    var surface = connected.surface;
     var decision;
     try {
       var funds = await walletFunds(surface, o.entry.token.id);
@@ -1365,7 +1377,8 @@
     vm.showOthers = (vm.card === "balance" || vm.card === "done") && vm.others.length > 0;
     // "Nothing more is held for this address" only when every contract is known to hold nothing more (the card's own claim
     // went through, so it counts as one).
-    vm.nothingMore = vm.card === "done" && list.every(settledEmpty);
+    // Through a link to a contract outside the list the page looks in that one alone, so it cannot say it.
+    vm.nothingMore = vm.card === "done" && !s.foreign && list.every(settledEmpty);
     vm.announce = announceOf(vm);
     return vm;
   }

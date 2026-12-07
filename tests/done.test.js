@@ -215,3 +215,23 @@ test("page.js draws the rows of the other contracts on the done card from the sa
   const text = page();
   assert.match(text, /drawList\("others", "other-row", vm\.others \|\| \[\], fillOther\);\n {4}drawList\("others-done", "other-row", vm\.others \|\| \[\], fillOther\);/);
 });
+
+// Found by the pre-push review of 7 Dec 2026: through a link to a contract outside contracts.json the page looks in that
+// contract alone, so it cannot say that nothing more is held anywhere.
+test("after a claim through a link to a contract outside the list, Nothing more is held is not said", () => {
+  const other = f.address(9);
+  const chosen = core.selectContracts(core.validateConfig(twoRaw()), "?contract=" + other + "&token=" + f.TOKEN + "&network=testnet");
+  chosen.list[0].precision = 6;
+  const vm = core.viewModel({
+    contracts: [{ entry: chosen.list[0], status: SEALED, sealed: null, final: paid(120000000), claim: done(120000000) }],
+    selected: 0,
+    foreign: true,
+    confirmed: true,
+    wallet: { present: true, asked: true, address: f.address(7) },
+    note: "",
+    copied: {},
+    now: Date.UTC(2030, 10, 27, 9, 20),
+  });
+  assert.equal(vm.card, "done");
+  assert.equal(vm.nothingMore, false);
+});

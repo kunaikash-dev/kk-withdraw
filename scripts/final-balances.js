@@ -36,6 +36,30 @@ function readJson(file, what) {
   }
 }
 
+// Writes every [file, text] or none: each goes to a temporary file beside it first, and only when all are written are they
+// renamed into place. A failure removes the temporary files and says what, if anything, was written. io is node:fs, or a
+// stand-in in the tests.
+function writeBoth(files, io = fs) {
+  const temporary = files.map(([file]) => file + ".tmp-" + process.pid);
+  const created = [];
+  const renamed = [];
+  try {
+    files.forEach(([file, text], i) => {
+      io.mkdirSync(path.dirname(file), { recursive: true });
+      io.writeFileSync(temporary[i], text);
+      created.push(temporary[i]);
+    });
+    files.forEach(([file], i) => {
+      io.renameSync(temporary[i], file);
+      renamed.push(path.basename(file));
+    });
+  } catch (error) {
+    // Only the temporary files this wrote are removed; a renamed one is already gone.
+    created.forEach((file) => io.rmSync(file, { force: true }));
+    throw new Error("writing the files failed: " + error.message + "; " + (renamed.length ? "written: " + renamed.join(", ") : "nothing was written"));
+  }
+}
+
 // The entry of a contract in contracts.json, or null: only the file's own keys, never an inherited name such as "constructor".
 function entryOf(config, contract) {
   return Object.prototype.hasOwnProperty.call(config.contracts, contract) ? config.contracts[contract] : null;
@@ -113,9 +137,7 @@ async function publish(o) {
   const listPath = path.join(o.root, "final-balances", contract + ".json");
   const text = listText(exported.balances);
 
-  fs.mkdirSync(path.dirname(listPath), { recursive: true });
-  fs.writeFileSync(listPath, text);
-  fs.writeFileSync(configPath, nextText);
+  writeBoth([[listPath, text], [configPath, nextText]]);
   log("Wrote final-balances/" + contract + ".json: " + entries.length + " balances, total " + total + " minor units, hash " + hash + " (the export's).");
   log("contracts.json: finalBalances of " + entry.name + " is " + url.href + ".");
   log("Next: node scripts/final-balances.js check " + contract + " --file final-balances/" + contract + ".json, then commit both and push.");
@@ -225,10 +247,11 @@ if (require.main === module) {
   main(process.argv.slice(2), { root: path.join(__dirname, ".."), fetchFn, log: console.log }).then(
     (code) => process.exit(code),
     (error) => {
-      console.error("Stopped, nothing written: " + error.message);
+      // A check that fails stops before anything is written; a failed write says itself what was written.
+      console.error("Stopped: " + error.message);
       process.exit(1);
     }
   );
 }
 
-module.exports = { publish, check, main, listText, withFinalBalances };
+module.exports = { publish, check, main, listText, withFinalBalances, writeBoth };

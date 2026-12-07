@@ -179,3 +179,49 @@ test("a wallet that rejects with nothing at all is a failed connect with that re
   };
   assert.deepEqual(await claimOn(wallet), { phase: "failed", reason: "undefined" });
 });
+
+// Found by the pre-push review of 7 Dec 2026: the claim read window.kleverWeb again after the check, so another wallet
+// that replaced it while the page connected was asked to build, sign and broadcast without ever being checked.
+test("a wallet that replaces kleverWeb while the page connects is asked nothing: the claim stops, as not supported", async () => {
+  const player = f.address(7);
+  const wallet = f.fakeHost({ klv: Number(core.klvNeeded(core.CLAIM_FEE_KLV)), address: player });
+  const intruder = [];
+  const record = (name) => async () => {
+    intruder.push(name);
+    return name === "getWalletAddress" ? player : { data: { txsHashes: [f.TX_HASH] } };
+  };
+  const other = { provider: null, isKlever: false };
+  for (const name of ["initialize", "getWalletAddress", "getBalance", "getAssetBalance", "buildTransaction", "signTransaction", "broadcastTransactions"]) other[name] = record(name);
+  wallet.surface.initialize = async () => {
+    wallet.host.kleverWeb = other;
+  };
+  assert.equal(core.walletKind(wallet.host).kind, "extension", "the Klever Extension at the start");
+  const outcome = await core.runClaim({ host: wallet.host, entry: core.validateConfig(f.goodRaw()).contracts[f.CONTRACT], foreign: false, confirmed: false, address: player, fetchFn: f.fakeFetch({}).fetchFn });
+  assert.equal(outcome.phase, "unsupported");
+  assert.match(outcome.reason, /^This wallet is not supported: the wallet changed while the page connected/);
+  assert.deepEqual(intruder, [], "nothing asked of the wallet that came in");
+  assert.equal(other.provider, null, "nothing written on it");
+  assert.ok(!wallet.calls.some((call) => call[0] === "build" || call[0] === "sign" || call[0] === "broadcast"), "and nothing built on the first");
+});
+
+test("a wallet that takes kleverWeb's place after the connect is asked nothing: the claim goes on with the wallet that was checked", async () => {
+  const player = f.address(7);
+  const wallet = f.fakeHost({ klv: Number(core.klvNeeded(core.CLAIM_FEE_KLV)), address: player });
+  const intruder = [];
+  const other = { provider: null, isKlever: false };
+  for (const name of ["initialize", "getWalletAddress", "getBalance", "getAssetBalance", "buildTransaction", "signTransaction", "broadcastTransactions"]) {
+    other[name] = async () => {
+      intruder.push(name);
+      return null;
+    };
+  }
+  const getBalance = wallet.surface.getBalance;
+  wallet.surface.getBalance = async () => {
+    wallet.host.kleverWeb = other;
+    return getBalance();
+  };
+  const outcome = await core.runClaim({ host: wallet.host, entry: core.validateConfig(f.goodRaw()).contracts[f.CONTRACT], foreign: false, confirmed: false, address: player, fetchFn: f.fakeFetch({}).fetchFn });
+  assert.deepEqual(outcome, { phase: "waiting", hash: f.TX_HASH });
+  assert.deepEqual(intruder, [], "nothing asked of the wallet that came in");
+  assert.deepEqual(wallet.calls.filter((call) => ["build", "sign", "broadcast"].includes(call[0])).map((call) => call[0]), ["build", "sign", "broadcast"], "all on the wallet that was checked");
+});

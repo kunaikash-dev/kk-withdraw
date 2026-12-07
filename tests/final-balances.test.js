@@ -322,5 +322,42 @@ test("run as a command it exits with check's code, and a publish that stops says
   assert.match(r.stdout, /is not a contract in contracts\.json/);
   r = run(["publish", path.join(os.tmpdir(), "kk-final-no-such-export.json"), PAGES_URL(f.CONTRACT)]);
   assert.equal(r.status, 1);
-  assert.match(r.stderr, /^Stopped, nothing written: the export .* could not be read/);
+  assert.match(r.stderr, /^Stopped: the export .* could not be read/);
+});
+
+// Found by the pre-push review of 7 Dec 2026: a write that failed after the list was written still said nothing was.
+test("publish writes both files or neither: a write that fails leaves the list and contracts.json as they were, and says so", async () => {
+  const w = workspace();
+  const before = fs.readFileSync(path.join(w.dir, "contracts.json"), "utf8");
+  // contracts.json's new text cannot be written: a folder stands where its temporary file goes.
+  fs.mkdirSync(path.join(w.dir, "contracts.json.tmp-" + process.pid));
+  await assert.rejects(script.publish({ root: w.dir, exportPath: w.exportPath, url: PAGES_URL(f.CONTRACT), log: () => {} }), (error) => {
+    assert.match(error.message, /^writing the files failed: .*; nothing was written$/);
+    return true;
+  });
+  assert.equal(fs.existsSync(w.out), false, "no list");
+  assert.equal(fs.existsSync(w.out + ".tmp-" + process.pid), false, "no temporary list left behind");
+  assert.equal(fs.readFileSync(path.join(w.dir, "contracts.json"), "utf8"), before);
+});
+
+test("when the second file cannot be put in place after the first was, the failure names the one that was written", () => {
+  const done = [];
+  const io = {
+    mkdirSync: () => {},
+    writeFileSync: (file) => done.push("write " + path.basename(file)),
+    renameSync: (from, to) => {
+      if (path.basename(to) === "contracts.json") throw new Error("EACCES: permission denied");
+      done.push("rename " + path.basename(to));
+    },
+    rmSync: (file) => done.push("remove " + path.basename(file)),
+  };
+  const list = path.join("root", "final-balances", "x.json");
+  assert.throws(() => script.writeBoth([[list, "[]\n"], [path.join("root", "contracts.json"), "{}"]], io), /^Error: writing the files failed: EACCES: permission denied; written: x\.json$/);
+  assert.deepEqual(done, [
+    "write x.json.tmp-" + process.pid,
+    "write contracts.json.tmp-" + process.pid,
+    "rename x.json",
+    "remove x.json.tmp-" + process.pid,
+    "remove contracts.json.tmp-" + process.pid,
+  ]);
 });
