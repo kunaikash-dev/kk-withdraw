@@ -23,7 +23,7 @@
       "node": "https://node.testnet.klever.org",
       "api": "https://api.testnet.klever.org",
       "site": "https://play.test.kunaikash.com",
-      "finalBalances": null
+      "finalBalances": "https://kunaikash-dev.github.io/kk-withdraw/final-balances/klv1qqqqqqqqqqqqqpgqvrhhkpc96mpye67en23uffa3w8dxk64rhhnqmyacu7.json"
     }
   }
 }
